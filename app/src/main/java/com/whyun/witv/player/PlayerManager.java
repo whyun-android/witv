@@ -673,7 +673,7 @@ public class PlayerManager {
         handler.postDelayed(() -> {
             if (generation != playGeneration) {
                 // 这期间用户已经换台了，那边会自己起播，这里不能再抢
-                view.setVisibility(View.VISIBLE);
+                if (!currentSources.isEmpty()) view.setVisibility(View.VISIBLE);
                 return;
             }
             view.setVisibility(View.VISIBLE);
@@ -795,6 +795,26 @@ public class PlayerManager {
         this.callback = callback;
     }
 
+    /** Stop the old stream and forget it, including any deferred background resume. */
+    public void clearChannel() {
+        playGeneration++;
+        cancelTimeout();
+        cancelRebufferWatchdog();
+        currentSources = new ArrayList<>();
+        currentSourceIndex = 0;
+        currentResolvedUrl = null;
+        hasStartedPlayback = false;
+        isRetrying = false;
+        awaitingRecoveryAfterHang = false;
+        consecutiveStallRecoveries = 0;
+        decoderSurfaceRecoveries = 0;
+        rebufferCount = 0;
+        if (hlsSegmentPrefetcher != null) {
+            hlsSegmentPrefetcher.onPlaybackSourceChanged(Uri.EMPTY);
+        }
+        stopPlayer();
+    }
+
     public void playChannel(List<ChannelSource> sources) {
         playGeneration++;
         cancelTimeout();
@@ -806,6 +826,7 @@ public class PlayerManager {
         stopPlayer();
 
         if (sources == null || sources.isEmpty()) {
+            clearChannel();
             Log.w(TAG, "No sources available for channel");
             if (callback != null) callback.onAllSourcesFailed();
             return;

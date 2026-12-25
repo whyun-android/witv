@@ -158,6 +158,31 @@ public class PlayerManagerTest {
     // ============================================================
 
     @Test
+    public void clearChannelForEmptyPlaylistForgetsPreviousStreamWithoutFailure() throws Exception {
+        initializePlayerViaReflection();
+        playerManager.playChannel(Collections.singletonList(
+                new ChannelSource(1, "http://a.com/1.m3u8", 0)));
+        assertEquals(1, playerManager.getSourceCount());
+        playerManager.clearChannel();
+        assertEquals(0, playerManager.getSourceCount());
+        assertNull(playerManager.getCurrentPlaybackUrl());
+        assertNull(playerManager.getCurrentResolvedPlaybackUrl());
+        assertEquals(0, playerManager.getPlayer().getMediaItemCount());
+        assertFalse(callback.allSourcesFailed);
+    }
+
+    @Test
+    public void emptyChannelDoesNotRetainOldSources() throws Exception {
+        initializePlayerViaReflection();
+        playerManager.playChannel(Collections.singletonList(
+                new ChannelSource(1, "http://a.com/1.m3u8", 0)));
+        playerManager.playChannel(Collections.emptyList());
+        assertTrue(callback.allSourcesFailed);
+        assertEquals(0, playerManager.getSourceCount());
+        assertNull(playerManager.getCurrentPlaybackUrl());
+    }
+
+    @Test
     public void playChannelSetsInitialState() throws Exception {
         initializePlayerViaReflection();
 

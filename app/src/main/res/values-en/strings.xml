@@ -120,6 +120,7 @@
     <string name="label_separator">": "</string>
     <string name="web_hint_format">Manage in a browser: %s</string>
     <string name="source_switched_to">Switched to: %s</string>
+    <string name="source_switch_failed">Could not switch: %s has no available channels</string>
     <string name="epg_saved">EPG settings saved</string>
     <string name="epg_refreshing">Refreshing EPG…</string>
     <string name="epg_refresh_done">EPG refreshed</string>
