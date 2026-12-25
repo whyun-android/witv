@@ -752,6 +752,8 @@ public class SettingsCollapsibleFragment extends Fragment
             try {
                 if (db.channelDao().getBySource(source.id).isEmpty()) {
                     channelRepository.loadSource(source);
+                } else {
+                    channelRepository.refreshEpgForSource(source.id);
                 }
             } catch (Exception e) {
                 e.printStackTrace();
@@ -775,6 +777,7 @@ public class SettingsCollapsibleFragment extends Fragment
                 active.useCustomEpg = !custom.isEmpty();
                 active.applyEffectiveEpgUrl();
                 db.m3uSourceDao().update(active);
+                channelRepository.refreshEpgForSource(active.id);
                 final String effective = active.epgUrl != null ? active.epgUrl : "";
                 runOnUiThreadIfAdded(() -> {
                     cachedEpgUrl = effective;

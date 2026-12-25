@@ -13,18 +13,20 @@ import com.whyun.witv.data.db.dao.ChannelDao;
 import com.whyun.witv.data.db.dao.ChannelSourceDao;
 import com.whyun.witv.data.db.dao.EpgChannelDao;
 import com.whyun.witv.data.db.dao.EpgDao;
+import com.whyun.witv.data.db.dao.EpgFeedDao;
 import com.whyun.witv.data.db.dao.FavoriteChannelDao;
 import com.whyun.witv.data.db.dao.M3USourceDao;
 import com.whyun.witv.data.db.entity.Channel;
 import com.whyun.witv.data.db.entity.ChannelSource;
 import com.whyun.witv.data.db.entity.EpgChannel;
 import com.whyun.witv.data.db.entity.EpgProgram;
+import com.whyun.witv.data.db.entity.EpgFeed;
 import com.whyun.witv.data.db.entity.FavoriteChannel;
 import com.whyun.witv.data.db.entity.M3USource;
 
 @Database(
-    entities = {M3USource.class, Channel.class, ChannelSource.class, EpgProgram.class, FavoriteChannel.class, EpgChannel.class},
-    version = 4,
+    entities = {M3USource.class, Channel.class, ChannelSource.class, EpgProgram.class, FavoriteChannel.class, EpgChannel.class, EpgFeed.class},
+    version = 5,
     exportSchema = false
 )
 public abstract class AppDatabase extends RoomDatabase {
@@ -67,6 +69,31 @@ public abstract class AppDatabase extends RoomDatabase {
         }
     };
 
+    // The old global EPG cache may belong to any playlist. It cannot be safely
+    // assigned to a feed. Rebuild only derived EPG data; keep channels, sources
+    // and favorites so the app can continue using cached playlists.
+    static final Migration MIGRATION_4_5 = new Migration(4, 5) {
+        @Override
+        public void migrate(@NonNull SupportSQLiteDatabase database) {
+            database.execSQL("DROP TABLE `epg_programs`");
+            database.execSQL("DROP TABLE `epg_channels`");
+            database.execSQL("CREATE TABLE `epg_programs` (" +
+                    "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`feedKey` TEXT NOT NULL, `channelTvgId` TEXT, `title` TEXT, " +
+                    "`description` TEXT, `startTime` INTEGER NOT NULL, `endTime` INTEGER NOT NULL)");
+            database.execSQL("CREATE INDEX `index_epg_programs_feedKey_channelTvgId_startTime` " +
+                    "ON `epg_programs` (`feedKey`, `channelTvgId`, `startTime`)");
+            database.execSQL("CREATE INDEX `index_epg_programs_startTime` ON `epg_programs` (`startTime`)");
+            database.execSQL("CREATE TABLE `epg_channels` (" +
+                    "`feedKey` TEXT NOT NULL, `channelId` TEXT NOT NULL, `displayName` TEXT, " +
+                    "PRIMARY KEY(`feedKey`, `channelId`))");
+            database.execSQL("CREATE INDEX `index_epg_channels_feedKey_displayName` " +
+                    "ON `epg_channels` (`feedKey`, `displayName`)");
+            database.execSQL("CREATE TABLE `epg_feeds` (" +
+                    "`feedKey` TEXT NOT NULL, `refreshedAt` INTEGER NOT NULL, PRIMARY KEY(`feedKey`))");
+        }
+    };
+
     public static AppDatabase getInstance(Context context) {
         if (INSTANCE == null) {
             synchronized (AppDatabase.class) {
@@ -76,7 +103,7 @@ public abstract class AppDatabase extends RoomDatabase {
                         AppDatabase.class,
                         "witv_database"
                     )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build();
                 }
             }
@@ -88,6 +115,7 @@ public abstract class AppDatabase extends RoomDatabase {
     public abstract ChannelDao channelDao();
     public abstract ChannelSourceDao channelSourceDao();
     public abstract EpgDao epgDao();
+    public abstract EpgFeedDao epgFeedDao();
     public abstract EpgChannelDao epgChannelDao();
     public abstract FavoriteChannelDao favoriteChannelDao();
 }

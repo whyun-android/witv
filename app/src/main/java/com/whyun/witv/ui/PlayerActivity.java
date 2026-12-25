@@ -692,7 +692,9 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
             channelRepository.loadSource(activeSource);
             return true;
         } catch (Exception e) {
-            // Keep existing channel cache if startup refresh fails.
+            // Keep existing channel cache if startup refresh fails; EPG can
+            // still be refreshed independently (including after a DB upgrade).
+            channelRepository.refreshEpgForSource(activeSource.id);
             android.util.Log.w("PlayerActivity", "Failed to refresh active M3U on startup", e);
             return false;
         }
@@ -1049,9 +1051,14 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
             return;
         }
 
+        final Channel requestedChannel = currentChannel;
         executor.execute(() -> {
-            List<EpgProgram> programs = epgRepository.getCurrentAndNext(currentChannel.tvgId, currentChannel.tvgName);
+            List<EpgProgram> programs = epgRepository.getCurrentAndNext(
+                    requestedChannel.sourceId, requestedChannel.tvgId, requestedChannel.tvgName);
             runOnUiThread(() -> {
+                if (currentChannel == null || currentChannel.id != requestedChannel.id) {
+                    return;
+                }
                 if (programs != null && !programs.isEmpty()) {
                     EpgProgram current = programs.get(0);
                     String currentText = String.format("%s  %s - %s",
@@ -1132,7 +1139,7 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
         executor.execute(() -> {
             long[] range = todayRange();
             List<EpgProgram> programs =
-                    epgRepository.getDayPrograms(ch.tvgId, ch.tvgName, range[0], range[1]);
+                    epgRepository.getDayPrograms(ch.sourceId, ch.tvgId, ch.tvgName, range[0], range[1]);
             runOnUiThread(() -> {
                 if (isFinishing() || channelListEpgList == null || seq != channelListEpgLoadSeq) {
                     return;
@@ -1270,7 +1277,7 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
         channelListProgramExecutor.execute(() -> {
             String title = "";
             long now = System.currentTimeMillis();
-            for (EpgProgram p : epgRepository.getCurrentAndNext(ch.tvgId, ch.tvgName)) {
+            for (EpgProgram p : epgRepository.getCurrentAndNext(ch.sourceId, ch.tvgId, ch.tvgName)) {
                 if (now >= p.startTime && now < p.endTime && p.title != null) {
                     title = p.title;
                     break;
@@ -1434,7 +1441,7 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
             List<EpgProgram> programs = null;
             if ((ch.tvgId != null && !ch.tvgId.isEmpty())
                     || (ch.tvgName != null && !ch.tvgName.isEmpty())) {
-                programs = epgRepository.getCurrentAndNext(ch.tvgId, ch.tvgName);
+                programs = epgRepository.getCurrentAndNext(ch.sourceId, ch.tvgId, ch.tvgName);
             }
             final List<EpgProgram> programsFinal = programs;
             runOnUiThread(() -> {
