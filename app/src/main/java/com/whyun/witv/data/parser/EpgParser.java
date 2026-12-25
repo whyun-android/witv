@@ -8,10 +8,15 @@ import org.xmlpull.v1.XmlPullParserException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.text.ParseException;
+import java.text.ParsePosition;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Date;
+import java.util.TimeZone;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Parser for XMLTV format EPG data.
@@ -19,6 +24,8 @@ import java.util.Locale;
 public class EpgParser {
 
     private static final String CHARSET_UTF8 = "UTF-8";
+    private static final Pattern XMLTV_TIME = Pattern.compile(
+            "([0-9]{14})(?:\\s*([+-][0-9]{4}|UTC|GMT|BST))?");
 
     /**
      * Parsed EPG program data.
@@ -119,38 +126,39 @@ public class EpgParser {
 
     private EpgChannelData parseChannel(XmlPullParser parser)
             throws XmlPullParserException, IOException {
+        int depth = parser.getDepth();
         String id = parser.getAttributeValue(null, "id");
         if (id == null || id.isEmpty()) {
-            skipToEndTag(parser, "channel");
+            skipToEndTag(parser, depth);
             return null;
         }
 
         String displayName = "";
         int eventType = parser.next();
         while (eventType != XmlPullParser.END_DOCUMENT) {
-            if (eventType == XmlPullParser.START_TAG && "display-name".equals(parser.getName())) {
+            if (eventType == XmlPullParser.START_TAG && parser.getDepth() == depth + 1
+                    && "display-name".equals(parser.getName())) {
                 displayName = readText(parser);
                 break;
-            } else if (eventType == XmlPullParser.END_TAG && "channel".equals(parser.getName())) {
+            } else if (eventType == XmlPullParser.END_TAG && parser.getDepth() == depth) {
                 break;
             }
             eventType = parser.next();
         }
-        if (eventType != XmlPullParser.END_TAG || !"channel".equals(parser.getName())) {
-            skipToEndTag(parser, "channel");
-        }
+        skipToEndTag(parser, depth);
 
         return new EpgChannelData(id, displayName);
     }
 
     private EpgProgramData parseProgramme(XmlPullParser parser)
             throws XmlPullParserException, IOException {
+        int depth = parser.getDepth();
         String channel = parser.getAttributeValue(null, "channel");
         String start = parser.getAttributeValue(null, "start");
         String stop = parser.getAttributeValue(null, "stop");
 
         if (channel == null || start == null || stop == null) {
-            skipToEndTag(parser, "programme");
+            skipToEndTag(parser, depth);
             return null;
         }
 
@@ -160,7 +168,7 @@ public class EpgParser {
             startTime = parseXmltvTime(start);
             endTime = parseXmltvTime(stop);
         } catch (ParseException e) {
-            skipToEndTag(parser, "programme");
+            skipToEndTag(parser, depth);
             return null;
         }
 
@@ -169,14 +177,14 @@ public class EpgParser {
 
         int eventType = parser.next();
         while (eventType != XmlPullParser.END_DOCUMENT) {
-            if (eventType == XmlPullParser.START_TAG) {
+            if (eventType == XmlPullParser.START_TAG && parser.getDepth() == depth + 1) {
                 String tagName = parser.getName();
                 if ("title".equals(tagName)) {
                     title = readText(parser);
                 } else if ("desc".equals(tagName)) {
                     description = readText(parser);
                 }
-            } else if (eventType == XmlPullParser.END_TAG && "programme".equals(parser.getName())) {
+            } else if (eventType == XmlPullParser.END_TAG && parser.getDepth() == depth) {
                 break;
             }
             eventType = parser.next();
@@ -187,8 +195,10 @@ public class EpgParser {
 
     private String readText(XmlPullParser parser) throws XmlPullParserException, IOException {
         StringBuilder sb = new StringBuilder();
+        int depth = parser.getDepth();
         int eventType = parser.next();
-        while (eventType != XmlPullParser.END_TAG) {
+        while (eventType != XmlPullParser.END_DOCUMENT
+                && !(eventType == XmlPullParser.END_TAG && parser.getDepth() == depth)) {
             if (eventType == XmlPullParser.TEXT) {
                 sb.append(parser.getText());
             }
@@ -197,39 +207,49 @@ public class EpgParser {
         return sb.toString().trim();
     }
 
-    private void skipToEndTag(XmlPullParser parser, String tagName)
+    // Leave the cursor on the enclosing element's END_TAG. The caller advances once.
+    private void skipToEndTag(XmlPullParser parser, int depth)
             throws XmlPullParserException, IOException {
-        int depth = 1;
-        int eventType = parser.next();
-        while (depth > 0 && eventType != XmlPullParser.END_DOCUMENT) {
-            if (eventType == XmlPullParser.START_TAG) {
-                depth++;
-            } else if (eventType == XmlPullParser.END_TAG) {
-                depth--;
-            }
+        int eventType = parser.getEventType();
+        while (eventType != XmlPullParser.END_DOCUMENT
+                && !(eventType == XmlPullParser.END_TAG && parser.getDepth() == depth)) {
             eventType = parser.next();
         }
     }
 
     /**
-     * Parses XMLTV time format: "yyyyMMddHHmmss +ZZZZ" e.g. "20240101120000 +0800"
+     * Parse full XMLTV programme timestamps; omitted timezone means UTC.
+     * Numeric offsets and the XMLTV DTD's BST example are unambiguous.
+     * Reject unknown abbreviations instead of silently treating them as UTC.
      */
     private long parseXmltvTime(String timeStr) throws ParseException {
-        if (timeStr == null || timeStr.isEmpty()) {
-            throw new ParseException("Empty time string", 0);
-        }
-        // Normalize: ensure space before timezone
-        String normalized = timeStr.trim();
-        if (normalized.length() < 15) {
+        Matcher matcher = XMLTV_TIME.matcher(timeStr.trim());
+        if (!matcher.matches()) {
             throw new ParseException("Invalid time format: " + timeStr, 0);
         }
-        // Format: yyyyMMddHHmmss followed by optional timezone
-        String datePart = normalized.substring(0, 14);
-        String tzPart = normalized.length() > 14 ? normalized.substring(14).trim() : "+0000";
-        if (tzPart.isEmpty() || (!tzPart.startsWith("+") && !tzPart.startsWith("-"))) {
-            tzPart = "+0000";
+
+        String datePart = matcher.group(1);
+        String tzPart = matcher.group(2);
+        int offsetMinutes = 0;
+        if ("BST".equals(tzPart)) {
+            offsetMinutes = 60;
+        } else if (tzPart != null && (tzPart.startsWith("+") || tzPart.startsWith("-"))) {
+            int hours = Integer.parseInt(tzPart.substring(1, 3));
+            int minutes = Integer.parseInt(tzPart.substring(3));
+            if (hours > 23 || minutes > 59) {
+                throw new ParseException("Invalid timezone offset: " + tzPart, 14);
+            }
+            offsetMinutes = (hours * 60 + minutes) * (tzPart.startsWith("-") ? -1 : 1);
         }
-        SimpleDateFormat df = new SimpleDateFormat("yyyyMMddHHmmss Z", Locale.US);
-        return df.parse(datePart + " " + tzPart).getTime();
+
+        SimpleDateFormat df = new SimpleDateFormat("yyyyMMddHHmmss", Locale.US);
+        df.setLenient(false);
+        df.setTimeZone(TimeZone.getTimeZone("UTC"));
+        ParsePosition position = new ParsePosition(0);
+        Date date = df.parse(datePart, position);
+        if (date == null || position.getIndex() != datePart.length()) {
+            throw new ParseException("Invalid date or time: " + timeStr, 0);
+        }
+        return date.getTime() - offsetMinutes * 60_000L;
     }
 }

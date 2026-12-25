@@ -230,4 +230,42 @@ public class M3UParserTest {
         assertEquals("", ch.groupTitle);
         assertEquals("SimpleChannel", ch.displayName);
     }
+
+    @Test
+    public void preservesUrlsWithInterveningExtensionTagsAndComments() {
+        String content = "#EXTM3U\r\n"
+                + "#EXTINF:-1 tvg-id=\"ch1\",Channel 1\r\n"
+                + "#EXTVLCOPT:http-user-agent=Example\r\n"
+                + "#KODIPROP:inputstream.adaptive.manifest_type=hls\r\n"
+                + "# a comment\r\n\r\n"
+                + "http://stream.example.com/ch1.m3u8\r\n"
+                + "#EXTINF:-1 tvg-id=\"ch1\",Channel 1\r\n"
+                + "#EXTGRP:Group\r\n"
+                + "http://backup.example.com/ch1.m3u8\r\n";
+
+        M3UParser.ParseResult result = parser.parse(content);
+
+        assertEquals(1, result.channels.size());
+        assertEquals(2, result.channels.get(0).sourceUrls.size());
+        assertEquals("http://stream.example.com/ch1.m3u8", result.channels.get(0).sourceUrls.get(0));
+        assertEquals("http://backup.example.com/ch1.m3u8", result.channels.get(0).sourceUrls.get(1));
+    }
+
+    @Test
+    public void extensionTagsDoNotAssociateNextChannelsUrlWithMissingEntry() {
+        String content = "#EXTM3U\n"
+                + "#EXTINF:-1 tvg-id=\"missing\",Missing\n"
+                + "#EXTVLCOPT:http-user-agent=Example\n"
+                + "#EXTINF:-1 tvg-id=\"valid\",Valid\n"
+                + "#EXTGRP:Group\n"
+                + "http://stream.example.com/valid.m3u8\n"
+                + "#EXTINF:-1 tvg-id=\"trailing\",Trailing\n"
+                + "# comment\n";
+
+        M3UParser.ParseResult result = parser.parse(content);
+
+        assertEquals(1, result.channels.size());
+        assertEquals("valid", result.channels.get(0).tvgId);
+        assertEquals("http://stream.example.com/valid.m3u8", result.channels.get(0).sourceUrls.get(0));
+    }
 }

@@ -129,8 +129,11 @@ public class M3UParser {
                     if (nextLine.isEmpty()) {
                         continue;
                     }
+                    if (nextLine.startsWith("#EXTINF:") || nextLine.startsWith("#EXTM3U")) {
+                        break; // A new entry or playlist starts before this entry gets a URL.
+                    }
                     if (nextLine.startsWith("#")) {
-                        break; // Next EXTINF or other tag, no URL
+                        continue; // Ignore comments and extension directives (not applied to playback).
                     }
                     url = nextLine;
                     break;
