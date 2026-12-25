@@ -61,9 +61,16 @@ public class EpgRepositoryTest {
     }
 
     private static String xml(String title, String id) {
-        return "<tv><channel id='same'><display-name>Shared TVG</display-name></channel>"
-                + "<channel id='" + id + "'><display-name>Same Name</display-name></channel>"
-                + program("same", title) + program(id, title + " by name") + "</tv>";
+        // Match the formatted XMLTV used by the parser's own tests. This
+        // suite tests feed persistence, not the separate compact-XML issue.
+        return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<tv>\n"
+                + "  <channel id=\"same\">\n"
+                + "    <display-name>Shared TVG</display-name>\n"
+                + "  </channel>\n"
+                + "  <channel id=\"" + id + "\">\n"
+                + "    <display-name>Same Name</display-name>\n"
+                + "  </channel>\n"
+                + program("same", title) + "\n" + program(id, title + " by name") + "\n</tv>";
     }
 
     private static String program(String id, String title) {
