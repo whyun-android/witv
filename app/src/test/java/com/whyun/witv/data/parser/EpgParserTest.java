@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.TimeZone;
 
 import static org.junit.Assert.*;
 
@@ -290,5 +291,107 @@ public class EpgParserTest {
         assertEquals(1, programs.size());
         assertEquals("cctv1", programs.get(0).channelId);
         assertEquals("节目X", programs.get(0).title);
+    }
+
+    @Test
+    public void compactAndFormattedXmlPreserveAdjacentElements() throws Exception {
+        String xml = "<tv>"
+                + "<channel id=\"first\"><display-name>First</display-name><icon src=\"a\"/></channel>"
+                + "<channel><display-name>No ID</display-name><icon src=\"b\"/></channel>"
+                + "<channel id=\"second\"><display-name>Second</display-name></channel>"
+                + "<channel id=\"empty\"/>"
+                + "<programme start=\"20240101120000 +0800\" stop=\"20240101130000 +0800\"><title>Missing channel</title></programme>"
+                + "<programme channel=\"first\" start=\"20240101120000 +0800\"><title>Missing stop</title></programme>"
+                + "<programme channel=\"first\" start=\"invalid\" stop=\"20240101130000 +0800\"><title>Bad time</title></programme>"
+                + "<programme channel=\"first\" start=\"20240101120000 +0800\" stop=\"20240101130000 +0800\"><title>Valid 1</title></programme>"
+                + "<programme channel=\"second\" start=\"20240101120000 +0800\" stop=\"20240101130000 +0800\"><title>Valid 2</title></programme>"
+                + "</tv>";
+        for (String input : new String[]{xml, xml.replace("><", ">\n<")}) {
+            EpgParser.ParseResult result = parser.parseFull(toStream(input));
+            assertEquals(3, result.channels.size());
+            assertEquals("first", result.channels.get(0).channelId);
+            assertEquals("First", result.channels.get(0).displayName);
+            assertEquals("second", result.channels.get(1).channelId);
+            assertEquals("Second", result.channels.get(1).displayName);
+            assertEquals("empty", result.channels.get(2).channelId);
+            assertEquals("", result.channels.get(2).displayName);
+            assertEquals(2, result.programs.size());
+            assertEquals("Valid 1", result.programs.get(0).title);
+            assertEquals("Valid 2", result.programs.get(1).title);
+        }
+    }
+
+    @Test
+    public void nestedElementsDoNotConsumeSiblingsOrReplaceMetadata() throws Exception {
+        String xml = "<tv>"
+                + "<channel id=\"first\"><extension><display-name>Ignore</display-name></extension>"
+                + "<display-name>First <b>HD</b> TV</display-name><extension><channel id=\"nested\"/></extension></channel>"
+                + "<channel id=\"second\"><display-name>Second</display-name></channel>"
+                + "<programme channel=\"first\" start=\"20240101120000 +0000\" stop=\"20240101130000 +0000\">"
+                + "<title>Good <b>news</b> today</title>"
+                + "<extension><title>Ignore</title><programme/></extension>"
+                + "<desc>Show <i>description</i> here</desc></programme>"
+                + "<programme channel=\"second\" start=\"20240101120000 +0000\" stop=\"20240101130000 +0000\"><title>Next</title></programme>"
+                + "</tv>";
+        EpgParser.ParseResult result = parser.parseFull(toStream(xml));
+        assertEquals(2, result.channels.size());
+        assertEquals("First HD TV", result.channels.get(0).displayName);
+        assertEquals("Second", result.channels.get(1).displayName);
+        assertEquals(2, result.programs.size());
+        assertEquals("Good news today", result.programs.get(0).title);
+        assertEquals("Show description here", result.programs.get(0).description);
+        assertEquals("Next", result.programs.get(1).title);
+    }
+
+    private String programme(String channel, String start, String stop) {
+        return "<programme channel=\"" + channel + "\" start=\"" + start
+                + "\" stop=\"" + stop + "\"><title>" + channel + "</title></programme>";
+    }
+
+    @Test
+    public void omittedTimezoneMeansUtcRegardlessOfDeviceTimezone() throws Exception {
+        TimeZone original = TimeZone.getDefault();
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("Asia/Shanghai"));
+            String xml = "<tv>"
+                    + programme("implicit", "20240229120000", "20240229130000")
+                    + programme("utc", "20240229120000 +0000", "20240229130000 +0000")
+                    + programme("offset", "20240229173000 +0530", "20240229183000 +0530")
+                    + programme("negative", "20240229063000-0530", "20240229073000-0530")
+                    + programme("named", "20240229120000 UTC", "20240229130000 GMT")
+                    + programme("bst", "20240229130000 BST", "20240229140000 BST")
+                    + "</tv>";
+            List<EpgParser.EpgProgramData> programs = parser.parse(toStream(xml));
+            assertEquals(6, programs.size());
+            for (EpgParser.EpgProgramData p : programs) {
+                assertEquals(1709208000000L, p.startTime); // 2024-02-29 12:00 UTC
+                assertEquals(3_600_000L, p.endTime - p.startTime);
+            }
+        } finally {
+            TimeZone.setDefault(original);
+        }
+    }
+
+    @Test
+    public void rejectsMalformedTimestampsWithoutLosingValidSiblings() throws Exception {
+        String[] invalid = {
+                "20240230120000", "20230229120000", "20240101990000 +0000",
+                "20240101126000 +0000", "20240101120060 +0000", "20240101120000 +2460",
+                "20240101120000 +0860", "20240101120000 +0800junk",
+                "20240101120000 +080", "20240101120000 UNKNOWN", "2024010112",
+                "2024010112000a +0000"
+        };
+        StringBuilder xml = new StringBuilder("<tv>");
+        for (String time : invalid) {
+            xml.append(programme("bad-start", time, "20240101130000 +0000"));
+            xml.append(programme("bad-stop", "20240101120000 +0000", time));
+            xml.append(programme("valid", "20240101120000 +0000", "20240101130000 +0000"));
+        }
+        xml.append("</tv>");
+        List<EpgParser.EpgProgramData> programs = parser.parse(toStream(xml.toString()));
+        assertEquals(invalid.length, programs.size());
+        for (EpgParser.EpgProgramData program : programs) {
+            assertEquals("valid", program.channelId);
+        }
     }
 }
