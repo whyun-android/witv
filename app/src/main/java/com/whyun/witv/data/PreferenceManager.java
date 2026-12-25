@@ -33,8 +33,6 @@ public class PreferenceManager {
     private static final long[] ALLOWED_SOURCE_TIMEOUTS_MS = {
             5_000L, 10_000L, 15_000L, 20_000L, 25_000L, 30_000L
     };
-    private static final String KEY_LAST_EPG_AUTO_REFRESH_AT = "last_epg_auto_refresh_at";
-    private static final String KEY_LAST_EPG_AUTO_REFRESH_URL = "last_epg_auto_refresh_url";
 
     /** 首页后台 EPG 自动刷新的最小间隔 */
     public static final long EPG_AUTO_REFRESH_INTERVAL_MS = 60 * 60 * 1000L;
@@ -210,28 +208,4 @@ public class PreferenceManager {
                 .apply();
     }
 
-    /**
-     * 是否应在进入首页时后台拉取 EPG：URL 变更、从未成功刷新、或距上次成功已满 intervalMs。
-     */
-    public boolean shouldAutoRefreshEpg(String epgUrl, long intervalMs) {
-        if (epgUrl == null || epgUrl.isEmpty()) {
-            return false;
-        }
-        String lastUrl = prefs.getString(KEY_LAST_EPG_AUTO_REFRESH_URL, "");
-        long lastAt = prefs.getLong(KEY_LAST_EPG_AUTO_REFRESH_AT, 0L);
-        if (!epgUrl.equals(lastUrl)) {
-            return true;
-        }
-        if (lastAt == 0L) {
-            return true;
-        }
-        return System.currentTimeMillis() - lastAt >= intervalMs;
-    }
-
-    public void markEpgAutoRefreshSuccess(String epgUrl) {
-        prefs.edit()
-                .putString(KEY_LAST_EPG_AUTO_REFRESH_URL, epgUrl != null ? epgUrl : "")
-                .putLong(KEY_LAST_EPG_AUTO_REFRESH_AT, System.currentTimeMillis())
-                .apply();
-    }
 }

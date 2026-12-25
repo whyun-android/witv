@@ -10,6 +10,8 @@ import com.whyun.witv.data.db.dao.EpgChannelDao;
 import com.whyun.witv.data.db.dao.EpgDao;
 import com.whyun.witv.data.db.entity.EpgChannel;
 import com.whyun.witv.data.db.entity.EpgProgram;
+import com.whyun.witv.data.db.entity.EpgFeed;
+import com.whyun.witv.data.db.entity.M3USource;
 import com.whyun.witv.data.parser.EpgParser;
 
 import org.xmlpull.v1.XmlPullParserException;
@@ -18,6 +20,10 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -33,20 +39,55 @@ public class EpgRepository {
     /** EPG 下载/解析/入库的日志 tag，失败一律走这个 tag，方便用 adb logcat 过滤。 */
     public static final String TAG = "WiTVEpg";
 
+    // Shared across repository instances (player, settings, Web server). Fixed
+    // stripes keep the lock set bounded; only a hash collision serializes two feeds.
+    private static final Object[] REFRESH_LOCKS = new Object[32];
+    static {
+        for (int i = 0; i < REFRESH_LOCKS.length; i++) {
+            REFRESH_LOCKS[i] = new Object();
+        }
+    }
+
+    private final AppDatabase db;
     private final EpgDao epgDao;
     private final EpgChannelDao epgChannelDao;
-    private final PreferenceManager preferenceManager;
     private final OkHttpClient httpClient;
 
     public EpgRepository(Context context) {
-        AppDatabase db = AppDatabase.getInstance(context);
-        this.epgDao = db.epgDao();
-        this.epgChannelDao = db.epgChannelDao();
-        this.preferenceManager = new PreferenceManager(context);
-        this.httpClient = new OkHttpClient.Builder()
+        this(AppDatabase.getInstance(context), new OkHttpClient.Builder()
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(30, TimeUnit.SECONDS)
-                .build();
+                .build());
+    }
+
+    EpgRepository(AppDatabase db, OkHttpClient httpClient) {
+        this.db = db;
+        this.epgDao = db.epgDao();
+        this.epgChannelDao = db.epgChannelDao();
+        this.httpClient = httpClient;
+    }
+
+    // The exact effective URL identifies the XMLTV feed. A digest avoids
+    // duplicating long URLs (possibly containing credentials) in every row.
+    static String feedKey(String url) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(url.getBytes(StandardCharsets.UTF_8));
+            StringBuilder key = new StringBuilder(64);
+            for (byte b : digest) {
+                key.append(Character.forDigit((b >> 4) & 0xf, 16));
+                key.append(Character.forDigit(b & 0xf, 16));
+            }
+            return key.toString();
+        } catch (NoSuchAlgorithmException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private String keyForSource(long sourceId) {
+        M3USource source = db.m3uSourceDao().getById(sourceId);
+        return source == null || source.epgUrl == null || source.epgUrl.isEmpty()
+                ? null : feedKey(source.epgUrl);
     }
 
     /**
@@ -55,7 +96,7 @@ public class EpgRepository {
      * @param epgUrl The URL of the XMLTV EPG data
      * @throws IOException if network request or parsing fails
      */
-    public void loadEpg(String epgUrl) throws IOException, XmlPullParserException {
+    private void loadEpg(String epgUrl, String key) throws IOException, XmlPullParserException {
         Request request = new Request.Builder()
                 .url(epgUrl)
                 .build();
@@ -73,30 +114,40 @@ public class EpgRepository {
                          GzipAwareStreams.maybeDecompress(new ByteArrayInputStream(payload))) {
                 EpgParser.ParseResult result = new EpgParser().parseFull(inputStream);
 
-                epgDao.deleteAll();
-                epgChannelDao.deleteAll();
-
                 List<EpgChannel> channelEntities = new ArrayList<>();
                 for (EpgParser.EpgChannelData ch : result.channels) {
-                    channelEntities.add(new EpgChannel(ch.channelId, ch.displayName));
-                }
-                if (!channelEntities.isEmpty()) {
-                    epgChannelDao.insertAll(channelEntities);
+                    EpgChannel channel = new EpgChannel(ch.channelId, ch.displayName);
+                    channel.feedKey = key;
+                    channelEntities.add(channel);
                 }
 
                 List<EpgProgram> entities = new ArrayList<>();
                 for (EpgParser.EpgProgramData p : result.programs) {
-                    entities.add(new EpgProgram(
+                    EpgProgram program = new EpgProgram(
                             p.channelId,
                             p.title,
                             p.description,
                             p.startTime,
                             p.endTime
-                    ));
+                    );
+                    program.feedKey = key;
+                    entities.add(program);
                 }
-                if (!entities.isEmpty()) {
+                if (entities.isEmpty()) {
+                    throw new IOException("EPG contains no programs");
+                }
+                // A failed parse or insert leaves the previous snapshot and
+                // refresh timestamp intact. Other feed partitions are untouched.
+                db.runInTransaction(() -> {
+                    epgDao.deleteFeed(key);
+                    epgChannelDao.deleteFeed(key);
+                    epgChannelDao.insertAll(channelEntities);
                     epgDao.insertAll(entities);
-                }
+                    EpgFeed feed = new EpgFeed();
+                    feed.feedKey = key;
+                    feed.refreshedAt = System.currentTimeMillis();
+                    db.epgFeedDao().save(feed);
+                });
             }
         }
     }
@@ -105,72 +156,49 @@ public class EpgRepository {
      * Gets current and next program for a channel.
      * First tries matching by tvgId; falls back to tvgName via XMLTV channel display-name.
      */
-    public List<EpgProgram> getCurrentAndNext(String tvgId, String tvgName) {
-        long now = System.currentTimeMillis();
-
-        if (tvgId != null && !tvgId.isEmpty()) {
-            List<EpgProgram> programs = epgDao.getCurrentAndNext(tvgId, now);
-            if (!programs.isEmpty()) {
-                return programs;
-            }
-        }
-
-        if (tvgName != null && !tvgName.isEmpty()) {
-            String mappedId = epgChannelDao.findChannelIdByDisplayName(tvgName);
-            if (mappedId != null && !mappedId.isEmpty()) {
-                return epgDao.getCurrentAndNext(mappedId, now);
-            }
-        }
-
-        return new ArrayList<>();
+    public List<EpgProgram> getCurrentAndNext(long sourceId, String tvgId, String tvgName) {
+        return queryPrograms(sourceId, tvgId, tvgName,
+                (key, id) -> epgDao.getCurrentAndNext(key, id, System.currentTimeMillis()));
     }
 
-    /**
-     * Gets up to {@code limit} upcoming programs for a channel (same matching rules as {@link #getCurrentAndNext}).
-     */
-    public List<EpgProgram> getUpcomingPrograms(String tvgId, String tvgName, int limit) {
-        if (limit < 1) {
-            limit = 1;
-        }
-        long now = System.currentTimeMillis();
-
-        if (tvgId != null && !tvgId.isEmpty()) {
-            List<EpgProgram> programs = epgDao.getUpcomingPrograms(tvgId, now, limit);
-            if (!programs.isEmpty()) {
-                return programs;
-            }
-        }
-
-        if (tvgName != null && !tvgName.isEmpty()) {
-            String mappedId = epgChannelDao.findChannelIdByDisplayName(tvgName);
-            if (mappedId != null && !mappedId.isEmpty()) {
-                return epgDao.getUpcomingPrograms(mappedId, now, limit);
-            }
-        }
-
-        return new ArrayList<>();
+    /** Gets up to limit upcoming programs for the channel's configured feed. */
+    public List<EpgProgram> getUpcomingPrograms(long sourceId, String tvgId, String tvgName, int limit) {
+        final int boundedLimit = Math.max(limit, 1);
+        return queryPrograms(sourceId, tvgId, tvgName,
+                (key, id) -> epgDao.getUpcomingPrograms(key, id, System.currentTimeMillis(), boundedLimit));
     }
 
-    /**
-     * 某个频道当天的节目（包含已经播完的），用于频道菜单右侧的节目单列表；
-     * 匹配规则与 {@link #getCurrentAndNext} 一致（先 tvgId，再退回 tvgName）。
-     */
-    public List<EpgProgram> getDayPrograms(String tvgId, String tvgName, long from, long to) {
-        if (tvgId != null && !tvgId.isEmpty()) {
-            List<EpgProgram> programs = epgDao.getProgramsInRange(tvgId, from, to);
-            if (!programs.isEmpty()) {
-                return programs;
-            }
-        }
+    /** All overlapping programs in the given day, including already-ended ones. */
+    public List<EpgProgram> getDayPrograms(long sourceId, String tvgId, String tvgName, long from, long to) {
+        return queryPrograms(sourceId, tvgId, tvgName,
+                (key, id) -> epgDao.getProgramsInRange(key, id, from, to));
+    }
 
-        if (tvgName != null && !tvgName.isEmpty()) {
-            String mappedId = epgChannelDao.findChannelIdByDisplayName(tvgName);
-            if (mappedId != null && !mappedId.isEmpty()) {
-                return epgDao.getProgramsInRange(mappedId, from, to);
-            }
-        }
+    private interface ProgramQuery {
+        List<EpgProgram> query(String feedKey, String tvgId);
+    }
 
-        return new ArrayList<>();
+    private List<EpgProgram> queryPrograms(long sourceId, String tvgId, String tvgName,
+                                             ProgramQuery query) {
+        return db.runInTransaction(() -> {
+            String key = keyForSource(sourceId);
+            if (key == null) {
+                return Collections.emptyList();
+            }
+            if (tvgId != null && !tvgId.isEmpty()) {
+                List<EpgProgram> programs = query.query(key, tvgId);
+                if (!programs.isEmpty()) {
+                    return programs;
+                }
+            }
+            if (tvgName != null && !tvgName.isEmpty()) {
+                String mappedId = epgChannelDao.findChannelIdByDisplayName(key, tvgName);
+                if (mappedId != null && !mappedId.isEmpty()) {
+                    return query.query(key, mappedId);
+                }
+            }
+            return Collections.emptyList();
+        });
     }
 
     /**
@@ -189,29 +217,33 @@ public class EpgRepository {
      *
      * @param epgUrl EPG 源地址；为空时直接跳过
      * @param force  {@code true} 时忽略节流强制刷新（用户主动触发用）；{@code false} 时按
-     *               {@link PreferenceManager#shouldAutoRefreshEpg(String, long)} 判断
-     *               （URL 变了、或距上次成功已满 {@link PreferenceManager#EPG_AUTO_REFRESH_INTERVAL_MS}）
+     *               当前 EPG URL 的上次成功记录判断
+     *               （未成功刷新过，或距上次成功已满 {@link PreferenceManager#EPG_AUTO_REFRESH_INTERVAL_MS}）
      * @return 刷新结果，供调用方做 Toast / JSON 反馈
      */
     public RefreshResult refreshIfStale(String epgUrl, boolean force) {
         if (epgUrl == null || epgUrl.isEmpty()) {
             return RefreshResult.skipped();
         }
-        if (!force && !preferenceManager.shouldAutoRefreshEpg(
-                epgUrl, PreferenceManager.EPG_AUTO_REFRESH_INTERVAL_MS)) {
-            return RefreshResult.skipped();
-        }
-        try {
-            loadEpg(epgUrl);
-            // 只有成功才写时间戳，节流才真正生效：失败不记录，下次该刷还会重试
-            preferenceManager.markEpgAutoRefreshSuccess(epgUrl);
-            Log.i(TAG, "EPG refreshed: " + epgUrl);
-            return RefreshResult.ok();
-        } catch (Exception e) {
-            String reason = e.getClass().getSimpleName()
-                    + (e.getMessage() != null ? ": " + e.getMessage() : "");
-            Log.w(TAG, "EPG refresh failed: url=" + epgUrl + ", reason=" + reason, e);
-            return RefreshResult.failed(reason);
+        String key = feedKey(epgUrl);
+        Object lock = REFRESH_LOCKS[(key.hashCode() & Integer.MAX_VALUE) % REFRESH_LOCKS.length];
+        synchronized (lock) {
+            try {
+                EpgFeed previous = db.epgFeedDao().get(key);
+                long now = System.currentTimeMillis();
+                if (!force && previous != null && now >= previous.refreshedAt
+                        && now - previous.refreshedAt < PreferenceManager.EPG_AUTO_REFRESH_INTERVAL_MS) {
+                    return RefreshResult.skipped();
+                }
+                loadEpg(epgUrl, key);
+                Log.i(TAG, "EPG refreshed: " + epgUrl);
+                return RefreshResult.ok();
+            } catch (Exception e) {
+                String reason = e.getClass().getSimpleName()
+                        + (e.getMessage() != null ? ": " + e.getMessage() : "");
+                Log.w(TAG, "EPG refresh failed: url=" + epgUrl + ", reason=" + reason, e);
+                return RefreshResult.failed(reason);
+            }
         }
     }
 

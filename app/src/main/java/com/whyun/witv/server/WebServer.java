@@ -230,6 +230,8 @@ public class WebServer extends NanoHTTPD {
                         if (existing.isEmpty()) {
                             next.isActive = true;
                             channelRepo.loadSource(next);
+                        } else {
+                            channelRepo.refreshEpgForSource(next.id);
                         }
                         WiTVApp.getInstance().notifyActiveSourceChanged(next.id);
                     } catch (Exception e) {
@@ -258,6 +260,8 @@ public class WebServer extends NanoHTTPD {
                 if (existing.isEmpty()) {
                     source.isActive = true;
                     channelRepo.loadSource(source);
+                } else {
+                    channelRepo.refreshEpgForSource(id);
                 }
                 WiTVApp.getInstance().notifyActiveSourceChanged(id);
             } catch (Exception e) {
@@ -437,10 +441,14 @@ public class WebServer extends NanoHTTPD {
         if (limit > EPG_WEB_MAX_LIMIT) {
             limit = EPG_WEB_MAX_LIMIT;
         }
-        List<EpgProgram> programs = epgRepo.getUpcomingPrograms(channel.tvgId, channel.tvgName, limit);
+        List<EpgProgram> programs = epgRepo.getUpcomingPrograms(channel.sourceId, channel.tvgId, channel.tvgName, limit);
         JsonObject result = new JsonObject();
         result.addProperty("limit", limit);
-        result.add("programs", gson.toJsonTree(programs));
+        com.google.gson.JsonArray programJson = gson.toJsonTree(programs).getAsJsonArray();
+        for (com.google.gson.JsonElement item : programJson) {
+            item.getAsJsonObject().remove("feedKey");
+        }
+        result.add("programs", programJson);
         return jsonOk(gson.toJson(result));
     }
 

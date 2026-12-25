@@ -128,9 +128,16 @@ public class ChannelRepository {
     /**
      * 按节流策略后台刷新 EPG，不阻塞调用方。
      *
-     * <p>{@link EpgRepository#refreshIfStale(String, boolean)} 内部会判断 URL 是否变化、
+     * <p>{@link EpgRepository#refreshIfStale(String, boolean)} 会按当前 URL 单独判断
      * 距上次成功是否满一小时，这里不再重复判断；无 EPG 地址或测试实例（epgRepository 为 null）时直接跳过。
      */
+    public void refreshEpgForSource(long sourceId) {
+        M3USource source = m3uSourceDao.getById(sourceId);
+        if (source != null) {
+            triggerEpgAutoRefresh(source.epgUrl);
+        }
+    }
+
     private void triggerEpgAutoRefresh(String epgUrl) {
         if (epgRepository == null || epgUrl == null || epgUrl.isEmpty()) {
             return;

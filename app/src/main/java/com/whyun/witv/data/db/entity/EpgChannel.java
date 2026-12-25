@@ -4,14 +4,16 @@ import androidx.annotation.NonNull;
 import androidx.room.Entity;
 import androidx.room.Ignore;
 import androidx.room.Index;
-import androidx.room.PrimaryKey;
 
 @Entity(
     tableName = "epg_channels",
-    indices = {@Index("displayName")}
+    primaryKeys = {"feedKey", "channelId"},
+    indices = {@Index({"feedKey", "displayName"})}
 )
 public class EpgChannel {
-    @PrimaryKey
+    @NonNull
+    public String feedKey = "";
+
     @NonNull
     public String channelId;
 

@@ -11,12 +11,12 @@ import java.util.List;
 
 @Dao
 public interface EpgChannelDao {
-    @Query("SELECT channelId FROM epg_channels WHERE displayName = :displayName LIMIT 1")
-    String findChannelIdByDisplayName(String displayName);
+    @Query("SELECT channelId FROM epg_channels WHERE feedKey = :feedKey AND displayName = :displayName LIMIT 1")
+    String findChannelIdByDisplayName(String feedKey, String displayName);
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     void insertAll(List<EpgChannel> channels);
 
-    @Query("DELETE FROM epg_channels")
-    void deleteAll();
+    @Query("DELETE FROM epg_channels WHERE feedKey = :feedKey")
+    void deleteFeed(String feedKey);
 }
