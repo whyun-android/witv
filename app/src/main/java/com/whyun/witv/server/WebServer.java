@@ -222,8 +222,10 @@ public class WebServer extends NanoHTTPD {
             List<M3USource> remaining = db.m3uSourceDao().getAll();
             if (!remaining.isEmpty()) {
                 M3USource next = remaining.get(0);
-                db.m3uSourceDao().deactivateAll();
-                db.m3uSourceDao().activate(next.id);
+                db.runInTransaction(() -> {
+                    db.m3uSourceDao().deactivateAll();
+                    db.m3uSourceDao().activate(next.id);
+                });
                 new Thread(() -> {
                     try {
                         List<Channel> existing = db.channelDao().getBySource(next.id);
@@ -233,9 +235,13 @@ public class WebServer extends NanoHTTPD {
                         } else {
                             channelRepo.refreshEpgForSource(next.id);
                         }
-                        WiTVApp.getInstance().notifyActiveSourceChanged(next.id);
                     } catch (Exception e) {
                         e.printStackTrace();
+                    } finally {
+                        M3USource active = db.m3uSourceDao().getActive();
+                        if (active != null && active.id == next.id) {
+                            WiTVApp.getInstance().notifyActiveSourceChanged(next.id);
+                        }
                     }
                 }).start();
             } else {
@@ -250,8 +256,10 @@ public class WebServer extends NanoHTTPD {
         if (source == null) {
             return jsonError(Response.Status.NOT_FOUND, "Source not found");
         }
-        db.m3uSourceDao().deactivateAll();
-        db.m3uSourceDao().activate(id);
+        db.runInTransaction(() -> {
+            db.m3uSourceDao().deactivateAll();
+            db.m3uSourceDao().activate(id);
+        });
 
         // Load channels if not yet loaded
         new Thread(() -> {
@@ -263,9 +271,13 @@ public class WebServer extends NanoHTTPD {
                 } else {
                     channelRepo.refreshEpgForSource(id);
                 }
-                WiTVApp.getInstance().notifyActiveSourceChanged(id);
             } catch (Exception e) {
                 e.printStackTrace();
+            } finally {
+                M3USource active = db.m3uSourceDao().getActive();
+                if (active != null && active.id == id) {
+                    WiTVApp.getInstance().notifyActiveSourceChanged(id);
+                }
             }
         }).start();
 

@@ -153,6 +153,11 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
     private Set<Long> currentFavoriteIds = new HashSet<>();
     private int selectedChannelGroupIndex = 0;
     private int currentChannelIndex = 0;
+    private final InteractionRequests requests = new InteractionRequests();
+    private boolean changingSource;
+    private boolean hasStartedOnce;
+    private long channelMenuRequest;
+    private long epgRequest;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -250,17 +255,27 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
     };
 
     // Number input for direct channel switching
-    private StringBuilder numberInput = new StringBuilder();
+    private final ChannelNumberInput numberInput = new ChannelNumberInput();
+    private String numberInputHint = "";
     private final Runnable numberInputRunnable = () -> {
-        if (numberInput.length() > 0) {
-            int num = Integer.parseInt(numberInput.toString()) - 1;
-            if (allChannels != null && num >= 0 && num < allChannels.size()) {
-                currentChannelIndex = num;
-                playChannel(allChannels.get(currentChannelIndex));
-            }
-            numberInput.setLength(0);
+        int index = numberInput.consume(allChannels == null ? 0 : allChannels.size());
+        if (index >= 0 && !changingSource && !isSettingsPanelVisible() && !isChannelListPanelVisible()) {
+            currentChannelIndex = index;
+            playChannel(allChannels.get(index));
+        } else if (switchingToast.getText().toString().equals(numberInputHint)) {
+            switchingToast.setVisibility(View.GONE);
         }
+        numberInputHint = "";
     };
+
+    private void cancelNumberInput() {
+        handler.removeCallbacks(numberInputRunnable);
+        numberInput.clear();
+        if (!numberInputHint.isEmpty() && switchingToast.getText().toString().equals(numberInputHint)) {
+            switchingToast.setVisibility(View.GONE);
+        }
+        numberInputHint = "";
+    }
 
     @Override
     protected void attachBaseContext(Context newBase) {
@@ -573,119 +588,95 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
      * 这段时间画面不出、频道菜单也打不开。缓存为空（首次使用）时才等刷新结果再播。
      */
     private void loadAndPlay() {
-        // 切换语言等原因重建 Activity 时不算「启动」，不重复刷新 M3U
         final boolean refresh = !recreatedFromSavedState
                 && preferenceManager.isRefreshM3uOnStartupEnabled();
+        final long generation = requests.newPlaylist();
+        final long requestedChannelId = currentChannelId;
+        final long lastChannelId = preferenceManager.getLastChannelId();
+        changingSource = true;
         executor.execute(() -> {
-            boolean played = loadCachedChannelsAndPlay(!refresh);
-            if (!refresh) {
-                return;
-            }
-            if (played) {
-                runOnUiThread(() -> playingPreRefreshSources = true);
-            }
-            if (!played) {
-                runOnUiThread(() -> {
+            AppDatabase db = AppDatabase.getInstance(this);
+            com.whyun.witv.data.db.entity.M3USource active = db.m3uSourceDao().getActive();
+            long playlistId = active != null ? active.id : -1L;
+            List<Channel> channels = playlistId > 0 ? db.channelDao().getBySource(playlistId) : new ArrayList<>();
+            Channel initial = findChannelById(channels, requestedChannelId);
+            if (initial == null) initial = findChannelById(channels, lastChannelId);
+            if (initial == null && !channels.isEmpty()) initial = channels.get(0);
+            final Channel selected = initial;
+            runOnUiThread(() -> {
+                if (!isPlaylistCurrent(generation)) return;
+                if (selected != null || !refresh) {
+                    applyPlaylist(playlistId, channels, selected, refresh && selected != null);
+                } else {
                     switchingToast.setText(R.string.refreshing_channel_list);
                     switchingToast.setVisibility(View.VISIBLE);
-                });
-            }
-            startupRefreshExecutor.execute(() -> {
-                boolean refreshed = tryRefreshActiveM3uSource(AppDatabase.getInstance(this));
-                if (isFinishing() || isDestroyed() || executor.isShutdown()) {
-                    return;
                 }
-                executor.execute(() -> {
-                    if (!played) {
-                        runOnUiThread(() -> switchingToast.setVisibility(View.GONE));
-                        loadCachedChannelsAndPlay(true);
-                    } else if (refreshed) {
-                        reloadChannelsAfterRefresh();
+            });
+            if (!refresh || startupRefreshExecutor.isShutdown()) return;
+            startupRefreshExecutor.execute(() -> {
+                boolean refreshed = tryRefreshActiveM3uSource(db, playlistId);
+                List<Channel> latest = playlistId > 0 ? db.channelDao().getBySource(playlistId) : new ArrayList<>();
+                runOnUiThread(() -> {
+                    if (!isPlaylistCurrent(generation)) return;
+                    if (selected == null) {
+                        applyPlaylist(playlistId, latest, latest.isEmpty() ? null : latest.get(0), false);
+                    } else if (refreshed && !latest.isEmpty()) {
+                        refreshPlaylist(latest);
                     }
                 });
             });
         });
     }
 
-    /**
-     * 从数据库取起播频道和频道列表并开始播放，须在 {@link #executor} 上调用。
-     *
-     * @param showEmptyWhenMissing 没有可播频道时是否显示空状态页（后面还要等刷新结果时不显示）
-     * @return 是否已开始播放
-     */
-    private boolean loadCachedChannelsAndPlay(boolean showEmptyWhenMissing) {
-        AppDatabase db = AppDatabase.getInstance(this);
-        currentChannel = resolveInitialChannel(db);
-        allChannels = sourceId > 0 ? db.channelDao().getBySource(sourceId) : new ArrayList<>();
-
-        if (currentChannel != null) {
-            for (int i = 0; i < allChannels.size(); i++) {
-                if (allChannels.get(i).id == currentChannelId) {
-                    currentChannelIndex = i;
-                    break;
-                }
-            }
-        }
-
-        if (currentChannel != null) {
-            preferenceManager.saveLastChannel(currentChannelId, sourceId);
-            isFavorite = channelRepository.isFavorite(currentChannelId);
-            List<ChannelSource> sources = channelRepository.getChannelSources(currentChannelId);
-            runOnUiThread(() -> {
-                showEmptyState(false);
-                updateChannelInfo();
-                dismissAllSourcesFailedToast();
-                playerManager.playChannel(sources);
-                showOverlayTemporarily();
-            });
-            return true;
-        }
-        if (showEmptyWhenMissing) {
-            runOnUiThread(() -> {
-                showEmptyState(true);
-                hideOverlay();
-                switchingToast.setVisibility(View.GONE);
-            });
-        }
-        return false;
+    private static Channel findChannelById(List<Channel> channels, long id) {
+        for (Channel channel : channels) if (channel.id == id) return channel;
+        return null;
     }
 
-    /**
-     * 后台刷新 M3U 后换上新的频道列表，不打断正在播的节目。须在 {@link #executor} 上调用。
-     *
-     * <p>刷新按 tvgId / 名称原地更新，频道 id 不变，所以只需按 id 找回当前频道的位置。
-     * 频道菜单开着时不重建它，免得打断用户选台；下次打开菜单就是新列表。
-     */
-    private void reloadChannelsAfterRefresh() {
-        if (sourceId <= 0) {
-            return;
-        }
-        List<Channel> refreshed = AppDatabase.getInstance(this).channelDao().getBySource(sourceId);
-        runOnUiThread(() -> {
-            if (isFinishing() || refreshed.isEmpty()) {
+    private boolean isPlaylistCurrent(long generation) {
+        return !isFinishing() && !isDestroyed() && requests.isPlaylistCurrent(generation);
+    }
+
+    private void refreshPlaylist(List<Channel> refreshed) {
+        allChannels = refreshed;
+        startupRefreshSucceeded = true;
+        for (int i = 0; i < refreshed.size(); i++) {
+            if (refreshed.get(i).id == currentChannelId) {
+                currentChannelIndex = i;
+                currentChannel = refreshed.get(i);
+                if (playingPreRefreshSources && allSourcesFailedShowing) playChannel(currentChannel);
                 return;
             }
-            allChannels = refreshed;
-            startupRefreshSucceeded = true;
-            for (int i = 0; i < refreshed.size(); i++) {
-                if (refreshed.get(i).id == currentChannelId) {
-                    currentChannelIndex = i;
-                    currentChannel = refreshed.get(i);
-                    if (playingPreRefreshSources && allSourcesFailedShowing) {
-                        playChannel(currentChannel);
-                    }
-                    return;
-                }
-            }
-            // 当前频道已从源里删掉：照常播完，上下键从列表开头继续
-            currentChannelIndex = Math.min(currentChannelIndex, refreshed.size() - 1);
-        });
+        }
+        currentChannelIndex = Math.min(currentChannelIndex, refreshed.size() - 1);
+    }
+
+    private void applyPlaylist(long playlistId, List<Channel> channels, Channel selected, boolean preRefresh) {
+        changingSource = false;
+        sourceId = playlistId;
+        allChannels = channels;
+        startupRefreshSucceeded = false;
+        if (selected != null) {
+            currentChannelIndex = Math.max(0, channels.indexOf(selected));
+            showEmptyState(false);
+            playChannel(selected);
+            playingPreRefreshSources = preRefresh;
+        } else {
+            currentChannel = null;
+            currentChannelId = -1;
+            currentChannelIndex = 0;
+            preferenceManager.saveLastChannel(-1L, playlistId);
+            playerManager.clearChannel();
+            hideOverlay();
+            showEmptyState(true);
+            switchingToast.setVisibility(View.GONE);
+        }
     }
 
     /** @return 是否刷新成功 */
-    private boolean tryRefreshActiveM3uSource(AppDatabase db) {
+    private boolean tryRefreshActiveM3uSource(AppDatabase db, long playlistId) {
         com.whyun.witv.data.db.entity.M3USource activeSource = db.m3uSourceDao().getActive();
-        if (activeSource == null || activeSource.url == null || activeSource.url.isEmpty()) {
+        if (activeSource == null || activeSource.id != playlistId || activeSource.url == null || activeSource.url.isEmpty()) {
             return false;
         }
         try {
@@ -707,45 +698,36 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
     }
 
     private void reloadForActiveSourceChange(long newSourceId) {
+        final long generation = requests.newPlaylist();
+        final Channel previousChannel = currentChannel;
+        changingSource = true;
+        cancelNumberInput();
+        channelMenuRequest++;
+        channelListEpgLoadSeq++;
+        cancelChannelListIdleHide();
+        channelListPanel.setVisibility(View.GONE);
+        hideEpgOverlay();
+        currentChannel = null;
+        currentChannelId = -1;
+        allChannels = new ArrayList<>();
+        playerManager.clearChannel();
+        dismissAllSourcesFailedToast();
+        bufferingIndicator.setVisibility(View.GONE);
+        switchingToast.setText(R.string.refreshing_channel_list);
+        switchingToast.setVisibility(View.VISIBLE);
         executor.execute(() -> {
             AppDatabase db = AppDatabase.getInstance(this);
-            Channel previousChannel = currentChannel;
-            sourceId = newSourceId;
-            allChannels = newSourceId > 0 ? db.channelDao().getBySource(newSourceId) : new ArrayList<>();
-            Channel targetChannel = findBestChannelForSource(previousChannel, allChannels);
-            if (targetChannel == null && !allChannels.isEmpty()) {
-                targetChannel = allChannels.get(0);
-            }
-            currentChannel = targetChannel;
-            currentChannelId = targetChannel != null ? targetChannel.id : -1;
-            currentChannelIndex = 0;
-            if (targetChannel != null) {
-                for (int i = 0; i < allChannels.size(); i++) {
-                    if (allChannels.get(i).id == targetChannel.id) {
-                        currentChannelIndex = i;
-                        break;
-                    }
-                }
-            }
-            if (targetChannel != null) {
-                preferenceManager.saveLastChannel(targetChannel.id, newSourceId);
-                isFavorite = channelRepository.isFavorite(targetChannel.id);
-                List<ChannelSource> sources = channelRepository.getChannelSources(targetChannel.id);
-                runOnUiThread(() -> {
-                    showEmptyState(false);
-                    updateChannelInfo();
-                    dismissAllSourcesFailedToast();
-                    playingPreRefreshSources = false;
-                    playerManager.playChannel(sources);
-                    showOverlayTemporarily();
-                });
-            } else {
-                runOnUiThread(() -> {
-                    showEmptyState(true);
-                    hideOverlay();
-                    switchingToast.setVisibility(View.GONE);
-                });
-            }
+            com.whyun.witv.data.db.entity.M3USource active = db.m3uSourceDao().getActive();
+            // A slow earlier LAN request may notify after a newer activation; trust the DB.
+            final long activeId = active != null ? active.id : -1L;
+            List<Channel> channels = activeId > 0 ? db.channelDao().getBySource(activeId) : new ArrayList<>();
+            Channel match = findBestChannelForSource(previousChannel, channels);
+            final Channel selected = match != null ? match : channels.isEmpty() ? null : channels.get(0);
+            runOnUiThread(() -> {
+                if (!isPlaylistCurrent(generation)) return;
+                applyPlaylist(activeId, channels, selected, false);
+                if (!isSettingsPanelVisible() && selected != null) restoreFocusAfterPanelClosed();
+            });
         });
     }
 
@@ -791,8 +773,12 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
             // 没有频道可播时，上一个频道的失败卡片已无意义
             dismissAllSourcesFailedToast();
             updateWebAddress();
-            if (refreshWebHintButton != null) {
-                refreshWebHintButton.post(refreshWebHintButton::requestFocus);
+            if (refreshWebHintButton != null && !isSettingsPanelVisible()) {
+                refreshWebHintButton.post(() -> {
+                    if (!isSettingsPanelVisible() && emptyState.getVisibility() == View.VISIBLE) {
+                        refreshWebHintButton.requestFocus();
+                    }
+                });
             }
         }
     }
@@ -833,64 +819,28 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
         return DeviceIpUtil.resolve(this);
     }
 
-    private Channel resolveInitialChannel(AppDatabase db) {
-        Channel channel = null;
-
-        if (currentChannelId > 0) {
-            channel = db.channelDao().getById(currentChannelId);
-        }
-
-        if (channel != null) {
-            sourceId = channel.sourceId;
-            currentChannelId = channel.id;
-            return channel;
-        }
-
-        long lastChannelId = preferenceManager.getLastChannelId();
-        if (lastChannelId > 0) {
-            channel = db.channelDao().getById(lastChannelId);
-        }
-
-        if (channel != null) {
-            sourceId = channel.sourceId;
-            currentChannelId = channel.id;
-            return channel;
-        }
-
-        if (sourceId > 0) {
-            channel = db.channelDao().getFirstBySource(sourceId);
-        }
-
-        if (channel == null) {
-            channel = findFirstChannelFromActiveSource(db);
-        }
-
-        if (channel != null) {
-            sourceId = channel.sourceId;
-            currentChannelId = channel.id;
-        }
-        return channel;
-    }
-
-    private Channel findFirstChannelFromActiveSource(AppDatabase db) {
-        com.whyun.witv.data.db.entity.M3USource activeSource = db.m3uSourceDao().getActive();
-        if (activeSource == null) {
-            return null;
-        }
-        return db.channelDao().getFirstBySource(activeSource.id);
-    }
-
     private void playChannel(Channel channel) {
+        if (channel == null || changingSource || channel.sourceId != sourceId) return;
+        cancelNumberInput();
+        final long request = requests.newTune();
+        epgRequest++;
         playingPreRefreshSources = false;
         currentChannel = channel;
         currentChannelId = channel.id;
-        preferenceManager.saveLastChannel(channel.id, sourceId);
+        isFavorite = false;
+        preferenceManager.saveLastChannel(channel.id, channel.sourceId);
+        // Stop the previous channel immediately, so the UI and sound cannot describe different tunes.
+        playerManager.clearChannel();
+        hideEpgOverlay();
+        dismissAllSourcesFailedToast();
         executor.execute(() -> {
             List<ChannelSource> sources = channelRepository.getChannelSources(channel.id);
-            isFavorite = channelRepository.isFavorite(channel.id);
+            boolean favorite = channelRepository.isFavorite(channel.id);
             runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed() || !requests.isTuneCurrent(request)) return;
+                isFavorite = favorite;
+                showEmptyState(false);
                 updateChannelInfo();
-                dismissAllSourcesFailedToast();
                 playerManager.playChannel(sources);
                 showOverlayTemporarily();
             });
@@ -930,7 +880,9 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
 
     /** 频道菜单收起后把焦点还回去：频道还在失败状态就回到失败卡片，否则回到播放画面。 */
     private void restoreFocusAfterPanelClosed() {
-        if (allSourcesFailedShowing) {
+        if (emptyState != null && emptyState.getVisibility() == View.VISIBLE) {
+            refreshWebHintButton.requestFocus();
+        } else if (allSourcesFailedShowing) {
             showPlaybackFailedCard();
         } else if (playerView != null) {
             playerView.requestFocus();
@@ -964,7 +916,6 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
             channelLogoView.setImageResource(R.drawable.app_banner);
         }
 
-        loadEpgInfo();
     }
 
     private void updateFavoriteIcon() {
@@ -976,15 +927,16 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
 
     private void toggleFavorite() {
         if (currentChannel == null) return;
+        final long channelId = currentChannelId;
         executor.execute(() -> {
-            channelRepository.toggleFavorite(currentChannelId);
-            isFavorite = channelRepository.isFavorite(currentChannelId);
+            channelRepository.toggleFavorite(channelId);
+            boolean favorite = channelRepository.isFavorite(channelId);
             runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed() || currentChannelId != channelId) return;
+                isFavorite = favorite;
                 updateFavoriteIcon();
-                String msg = isFavorite ? getString(R.string.added_to_favorites) : getString(R.string.removed_from_favorites);
-                switchingToast.setText(msg);
-                switchingToast.setVisibility(View.VISIBLE);
-                handler.postDelayed(() -> switchingToast.setVisibility(View.GONE), 2000);
+                String msg = favorite ? getString(R.string.added_to_favorites) : getString(R.string.removed_from_favorites);
+                showTransientStatus(msg, 2000);
             });
         });
     }
@@ -994,18 +946,18 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
         if (channel == null) {
             return;
         }
+        final long playlist = requests.playlist();
         executor.execute(() -> {
             channelRepository.toggleFavorite(channel.id);
             boolean nowFav = channelRepository.isFavorite(channel.id);
             Set<Long> favIds = new HashSet<>(channelRepository.getAllFavoriteChannelIds());
             runOnUiThread(() -> {
-                if (isFinishing()) {
-                    return;
-                }
+                if (!isPlaylistCurrent(playlist)) return;
                 if (channel.id == currentChannelId) {
                     isFavorite = nowFav;
                     updateFavoriteIcon();
                 }
+                if (!isChannelListPanelVisible()) return;
                 currentFavoriteIds = favIds;
                 String selectedGroup = selectedChannelGroupIndex >= 0
                         && selectedChannelGroupIndex < visibleChannelGroups.size()
@@ -1026,17 +978,16 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
                     bindChannelListForSelectedGroup(false);
                     channelGroupListOverlay.scrollToPosition(selectedChannelGroupIndex);
                 }
-                switchingToast.setText(nowFav
+                showTransientStatus(nowFav
                         ? getString(R.string.added_to_favorites)
-                        : getString(R.string.removed_from_favorites));
-                switchingToast.setVisibility(View.VISIBLE);
-                handler.postDelayed(() -> switchingToast.setVisibility(View.GONE), 2000);
+                        : getString(R.string.removed_from_favorites), 2000);
                 scheduleChannelListIdleHide();
             });
         });
     }
 
     private void loadEpgInfo() {
+        final long seq = ++epgRequest;
         if (currentChannel == null) {
             currentProgramView.setText(getString(R.string.no_epg));
             nextProgramView.setVisibility(View.GONE);
@@ -1052,23 +1003,30 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
         }
 
         final Channel requestedChannel = currentChannel;
+        currentProgramView.setText(getString(R.string.no_epg));
+        nextProgramView.setVisibility(View.GONE);
         executor.execute(() -> {
             List<EpgProgram> programs = epgRepository.getCurrentAndNext(
                     requestedChannel.sourceId, requestedChannel.tvgId, requestedChannel.tvgName);
             runOnUiThread(() -> {
-                if (currentChannel == null || currentChannel.id != requestedChannel.id) {
+                if (isFinishing() || isDestroyed() || seq != epgRequest
+                        || currentChannel == null || currentChannel.id != requestedChannel.id) {
                     return;
                 }
                 if (programs != null && !programs.isEmpty()) {
-                    EpgProgram current = programs.get(0);
-                    String currentText = String.format("%s  %s - %s",
-                            current.title,
-                            timeFormat.format(new Date(current.startTime)),
-                            timeFormat.format(new Date(current.endTime)));
-                    currentProgramView.setText(getString(R.string.current_program) + "：" + currentText);
-
-                    if (programs.size() > 1) {
-                        EpgProgram next = programs.get(1);
+                    EpgProgram first = programs.get(0);
+                    long now = System.currentTimeMillis();
+                    boolean currentPlaying = first.startTime <= now && now < first.endTime;
+                    if (currentPlaying) {
+                        String currentText = String.format("%s  %s - %s",
+                                first.title,
+                                timeFormat.format(new Date(first.startTime)),
+                                timeFormat.format(new Date(first.endTime)));
+                        currentProgramView.setText(getString(R.string.current_program) + "：" + currentText);
+                    }
+                    int nextIndex = currentPlaying ? 1 : 0;
+                    if (programs.size() > nextIndex && programs.get(nextIndex).startTime > now) {
+                        EpgProgram next = programs.get(nextIndex);
                         String nextText = String.format("%s  %s",
                                 next.title,
                                 timeFormat.format(new Date(next.startTime)));
@@ -1086,6 +1044,7 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
     }
 
     private void showOverlayTemporarily() {
+        loadEpgInfo();
         epgOverlay.setVisibility(View.VISIBLE);
         overlayVisible = true;
         updateMediaInfoText();
@@ -1099,6 +1058,8 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
     }
 
     private void hideOverlay() {
+        channelMenuRequest++;
+        channelListEpgLoadSeq++;
         cancelChannelListIdleHide();
         epgOverlay.setVisibility(View.GONE);
         if (channelListPanel != null) {
@@ -1118,6 +1079,7 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
         if (ch == null || channelListEpgChannelName == null || channelListEpgContent == null) {
             return;
         }
+        final int seq = ++channelListEpgLoadSeq;
         channelListEpgChannelName.setText(ch.displayName);
         if (channelListEpgList != null) {
             channelListEpgList.removeAllViews();
@@ -1135,7 +1097,6 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
         // 「暂无节目信息」来回跳一次（看起来就是在闪）。
         channelListEpgContent.setText("");
         channelListEpgContent.setVisibility(View.GONE);
-        final int seq = ++channelListEpgLoadSeq;
         executor.execute(() -> {
             long[] range = todayRange();
             List<EpgProgram> programs =
@@ -1274,6 +1235,7 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
         if (!channelListProgramPending.add(ch.id)) {
             return;
         }
+        final long menuRequest = channelMenuRequest;
         channelListProgramExecutor.execute(() -> {
             String title = "";
             long now = System.currentTimeMillis();
@@ -1285,10 +1247,8 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
             }
             final String result = title;
             runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed() || menuRequest != channelMenuRequest) return;
                 channelListProgramPending.remove(ch.id);
-                if (isFinishing()) {
-                    return;
-                }
                 channelListProgramCache.put(ch.id, result);
                 notifyChannelListProgramLoaded(ch.id);
             });
@@ -1346,6 +1306,8 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
         if (settingsPanelOverlay == null) {
             return;
         }
+        cancelNumberInput();
+        channelMenuRequest++;
         handler.removeCallbacks(hideOverlayRunnable);
         settingsPanelOverlay.setVisibility(View.VISIBLE);
         SettingsCollapsibleFragment f = (SettingsCollapsibleFragment) getSupportFragmentManager()
@@ -1523,7 +1485,7 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
     }
 
     private void switchChannel(int direction) {
-        if (allChannels == null || allChannels.isEmpty()) return;
+        if (changingSource || allChannels == null || allChannels.isEmpty()) return;
 
         currentChannelIndex += direction;
         if (currentChannelIndex < 0) currentChannelIndex = allChannels.size() - 1;
@@ -1533,14 +1495,19 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
     }
 
     private void showChannelList() {
-        if (allChannels == null || allChannels.isEmpty()) return;
-
+        if (changingSource || allChannels == null || allChannels.isEmpty()) return;
+        cancelNumberInput();
+        final long menuRequest = ++channelMenuRequest;
+        final long playlist = requests.playlist();
         executor.execute(() -> {
             Set<Long> favIds = new HashSet<>(channelRepository.getAllFavoriteChannelIds());
             runOnUiThread(() -> {
+                if (!isPlaylistCurrent(playlist) || menuRequest != channelMenuRequest
+                        || isSettingsPanelVisible() || allChannels == null || allChannels.isEmpty()) return;
                 currentFavoriteIds = favIds;
                 // 节目随时间变化，每次打开菜单都重新查
                 channelListProgramCache.clear();
+                channelListProgramPending.clear();
                 visibleChannelGroups = buildVisibleChannelGroups(allChannels);
                 selectedChannelGroupIndex = findCurrentChannelGroupIndex();
                 visibleChannels = getChannelsForGroup(visibleChannelGroups.get(selectedChannelGroupIndex));
@@ -1607,7 +1574,10 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
         int playingIndexInGroup = indexOfCurrentChannelInVisibleChannels();
         int selectedIndexInGroup = Math.max(0, playingIndexInGroup);
         // 只给真正在播的那一行打「选中」标记；当前分组里没有在播频道时传 -1，别把第一行标成在播
+        final long playlist = requests.playlist();
         ChannelListAdapter adapter = new ChannelListAdapter(visibleChannels, playingIndexInGroup, currentFavoriteIds, channel -> {
+            if (!isPlaylistCurrent(playlist) || changingSource || channel.sourceId != sourceId
+                    || !isChannelListPanelVisible()) return;
             cancelChannelListIdleHide();
             if (channelListPanel != null) {
                 channelListPanel.setVisibility(View.GONE);
@@ -1620,9 +1590,11 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
             }
             playChannel(channel);
         }, ch -> {
+            if (!isPlaylistCurrent(playlist) || ch.sourceId != sourceId) return;
             scheduleChannelListIdleHide();
             updateChannelListEpgPanel(ch);
         }, ch -> {
+            if (!isPlaylistCurrent(playlist) || ch.sourceId != sourceId) return true;
             toggleFavoriteForChannel(ch);
             return true;
         });
@@ -1635,6 +1607,7 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
             updateChannelListEpgPanel(target);
             channelListOverlay.scrollToPosition(selectedIndexInGroup);
         } else {
+            channelListEpgLoadSeq++;
             channelListEpgChannelName.setText("");
             if (channelListEpgDate != null) {
                 channelListEpgDate.setVisibility(View.GONE);
@@ -1768,6 +1741,8 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
             focusSelectedGroupRow();
             return true;
         }
+        channelMenuRequest++;
+        channelListEpgLoadSeq++;
         cancelChannelListIdleHide();
         channelListPanel.setVisibility(View.GONE);
         restoreFocusAfterPanelClosed();
@@ -1807,6 +1782,12 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
         }
 
         switch (keyCode) {
+            case KeyEvent.KEYCODE_CHANNEL_UP:
+            case KeyEvent.KEYCODE_CHANNEL_DOWN:
+                if (!changingSource && !isSettingsPanelVisible() && !isChannelListPanelVisible()) {
+                    switchChannel(keyCode == KeyEvent.KEYCODE_CHANNEL_UP ? 1 : -1);
+                }
+                return true;
             case KeyEvent.KEYCODE_DPAD_UP:
                 if (emptyState != null && emptyState.getVisibility() == View.VISIBLE) {
                     break;
@@ -1868,7 +1849,8 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
                 }
                 if (overlayVisible) {
                     hideOverlay();
-                } else {
+                } else if (!changingSource && currentChannel != null) {
+                    updateChannelInfo();
                     showOverlayTemporarily();
                 }
                 return true;
@@ -1884,9 +1866,11 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
             default:
                 // Handle number keys (0-9) for direct channel input
                 if (keyCode >= KeyEvent.KEYCODE_0 && keyCode <= KeyEvent.KEYCODE_9) {
-                    int digit = keyCode - KeyEvent.KEYCODE_0;
-                    numberInput.append(digit);
-                    switchingToast.setText(getString(R.string.channel_number_input, numberInput.toString()));
+                    if (event.getRepeatCount() > 0 || changingSource || isSettingsPanelVisible()
+                            || isChannelListPanelVisible() || allChannels == null || allChannels.isEmpty()) return true;
+                    numberInput.append(keyCode - KeyEvent.KEYCODE_0);
+                    numberInputHint = getString(R.string.channel_number_input, numberInput.text());
+                    switchingToast.setText(numberInputHint);
                     switchingToast.setVisibility(View.VISIBLE);
                     handler.removeCallbacks(numberInputRunnable);
                     handler.postDelayed(numberInputRunnable, 1500);
@@ -1931,6 +1915,8 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
     }
 
     private void showExitDialog() {
+        channelMenuRequest++;
+        cancelNumberInput();
         if (isFinishing()) {
             return;
         }
@@ -2040,9 +2026,15 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
 
     @Override
     public void onError(String message) {
-        switchingToast.setText(message);
+        showTransientStatus(message, 3000);
+    }
+
+    private void showTransientStatus(String text, long durationMs) {
+        switchingToast.setText(text);
         switchingToast.setVisibility(View.VISIBLE);
-        handler.postDelayed(() -> switchingToast.setVisibility(View.GONE), 3000);
+        handler.postDelayed(() -> {
+            if (switchingToast.getText().toString().equals(text)) switchingToast.setVisibility(View.GONE);
+        }, durationMs);
     }
 
     @Override
@@ -2115,6 +2107,7 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
         activityResumed = true;
         // 没挂起过（首次进入、按 Home 回到自己）时什么都不做；从别的应用回来时重建播放器续播
         playerManager.resumeFromBackground();
+        if (emptyState.getVisibility() == View.VISIBLE) playerView.setVisibility(View.GONE);
         playerManager.resume();
         applyLoadSpeedOverlayPreference();
         startLoadSpeedRefreshIfNeeded();
@@ -2124,6 +2117,20 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
     protected void onStart() {
         super.onStart();
         WiTVApp.getInstance().addSourceChangeListener(this);
+        if (hasStartedOnce && !changingSource) {
+            final long playlist = requests.playlist();
+            final long displayedSourceId = sourceId;
+            executor.execute(() -> {
+                com.whyun.witv.data.db.entity.M3USource active = AppDatabase.getInstance(this).m3uSourceDao().getActive();
+                final long activeId = active == null ? -1L : active.id;
+                runOnUiThread(() -> {
+                    if (isPlaylistCurrent(playlist) && activeId != displayedSourceId) {
+                        reloadForActiveSourceChange(activeId);
+                    }
+                });
+            });
+        }
+        hasStartedOnce = true;
     }
 
     @Override

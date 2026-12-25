@@ -123,6 +123,7 @@
     <string name="label_separator">：</string>
     <string name="web_hint_format">通过浏览器管理：%s</string>
     <string name="source_switched_to">已切换到：%s</string>
+    <string name="source_switch_failed">切换失败：%s 没有可用频道</string>
     <string name="epg_saved">EPG 设置已保存</string>
     <string name="epg_refreshing">正在刷新 EPG…</string>
     <string name="epg_refresh_done">EPG 刷新完成</string>

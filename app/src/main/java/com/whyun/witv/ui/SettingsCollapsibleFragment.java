@@ -747,16 +747,29 @@ public class SettingsCollapsibleFragment extends Fragment
     @Override
     public void onActivateM3U(M3USource source) {
         executor.execute(() -> {
-            db.m3uSourceDao().deactivateAll();
-            db.m3uSourceDao().activate(source.id);
             try {
                 if (db.channelDao().getBySource(source.id).isEmpty()) {
                     channelRepository.loadSource(source);
-                } else {
-                    channelRepository.refreshEpgForSource(source.id);
                 }
+                if (db.channelDao().getBySource(source.id).isEmpty()) {
+                    throw new IllegalStateException("No channels");
+                }
+                db.runInTransaction(() -> {
+                    if (db.m3uSourceDao().getById(source.id) == null) {
+                        throw new IllegalStateException("Source no longer exists");
+                    }
+                    db.m3uSourceDao().deactivateAll();
+                    db.m3uSourceDao().activate(source.id);
+                });
+                channelRepository.refreshEpgForSource(source.id);
             } catch (Exception e) {
-                e.printStackTrace();
+                android.util.Log.w("WiTV", "Source activation failed", e);
+                runOnUiThreadIfAdded(() -> {
+                    Toast.makeText(requireContext(), getString(R.string.source_switch_failed, source.name),
+                            Toast.LENGTH_LONG).show();
+                    refreshDataFromDb();
+                });
+                return;
             }
             runOnUiThreadIfAdded(() -> {
                 Toast.makeText(requireContext(), getString(R.string.source_switched_to, source.name), Toast.LENGTH_SHORT).show();
