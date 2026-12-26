@@ -82,6 +82,8 @@
     <string name="app_switcher_other_homes">其他桌面</string>
     <string name="app_switcher_all_apps">全部应用</string>
     <string name="app_switcher_launch_failed">无法打开该应用</string>
+    <string name="app_switcher_empty">没有其他可启动的应用</string>
+    <string name="app_switcher_hint">方向键选择　确定打开　返回关闭</string>
     <string name="auto_play_last">启动播放上次频道</string>
     <string name="refresh_m3u_on_startup">启动时刷新 M3U 直播源</string>
     <string name="refresh_m3u_on_startup_hint">开启后进入播放页时先刷新当前激活的 M3U 订阅，再使用最新频道列表起播；刷新失败时仍回退到本地缓存</string>

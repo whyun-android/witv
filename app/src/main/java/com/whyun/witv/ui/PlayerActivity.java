@@ -3,6 +3,7 @@ package com.whyun.witv.ui;
 import com.whyun.witv.data.AppLanguage;
 import android.content.Context;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.Intent;
 import android.media.MediaCodecList;
 import android.net.ConnectivityManager;
@@ -180,7 +181,7 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
     // 只收起底部信息条：换台/启动后 5 秒内用户可能已经打开了频道菜单，不能连菜单一起关掉
     private final Runnable hideOverlayRunnable = () -> hideEpgOverlay();
     private AlertDialog exitDialog;
-    private AlertDialog appSwitcherDialog;
+    private Dialog appSwitcherDialog;
 
     /**
      * 当前存活的播放页。作为桌面时按 Home 键，系统会在桌面栈里另起一个任务新建实例，
@@ -2092,6 +2093,9 @@ public class PlayerActivity extends FragmentActivity implements PlayerManager.Ca
         playerManager.pause();
         if (exitDialog != null && exitDialog.isShowing()) {
             exitDialog.dismiss();
+        }
+        if (appSwitcherDialog != null && appSwitcherDialog.isShowing()) {
+            appSwitcherDialog.dismiss();
         }
     }
 
