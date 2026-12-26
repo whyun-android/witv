@@ -14,9 +14,9 @@ Repo: https://github.com/whyun-android/witv.git
 Binaries: https://github.com/whyun-android/witv/releases/download/v%v/witv_v%v.apk
 
 Builds:
-  - versionName: 1.6.0
-    versionCode: 9
-    commit: v1.6.0
+  - versionName: 1.7.0
+    versionCode: 10
+    commit: v1.7.0
     subdir: app
     gradle:
       - yes
@@ -25,5 +25,5 @@ AllowedAPKSigningKeys: 74e3696c7f2ae32d0223c640380cb6cedaa4f8247285219b04d0169d4
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
-CurrentVersion: 1.6.0
-CurrentVersionCode: 9
+CurrentVersion: 1.7.0
+CurrentVersionCode: 10
