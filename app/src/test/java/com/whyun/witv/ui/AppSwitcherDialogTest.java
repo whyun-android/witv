@@ -32,7 +32,7 @@ import static org.junit.Assert.*;
 import static org.robolectric.Shadows.shadowOf;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 28, application = Application.class, qualifiers = "land-w960dp-h540dp")
+@Config(sdk = 28, application = Application.class, qualifiers = "w960dp-h540dp-land")
 public class AppSwitcherDialogTest {
     private ActivityController<Activity> controller;
     private Activity activity;
