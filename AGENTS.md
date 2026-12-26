@@ -8,7 +8,7 @@ WiTV is an Android TV IPTV player (Java, Gradle). There is no backend service, d
 
 ### Environment
 
-- **JDK 17** is required (`JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64`). The VM ships with JDK 21 by default; the update script installs JDK 17 and configures `~/.bashrc`.
+- **JDK 21** is required (`JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64`), the same version CI and the F-Droid build use. The VM ships with JDK 21 by default.
 - **Android SDK** is installed at `/opt/android-sdk` with platform API 36 and build-tools 36.0.0. `ANDROID_HOME` and `ANDROID_SDK_ROOT` are set via `~/.bashrc`.
 - The Gradle wrapper (`./gradlew`) auto-downloads Gradle 8.9; no manual Gradle install is needed.
 

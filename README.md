@@ -47,7 +47,7 @@ Android TV M3U 直播播放器，使用原生 ExoPlayer 播放，支持多源自
 
 ### 环境要求
 
-- JDK 17
+- JDK 21（与 CI、F-Droid 构建一致）
 - Android SDK（API 36）
 
 ### 本地构建

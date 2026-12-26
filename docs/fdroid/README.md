@@ -25,5 +25,6 @@ apksigner verify --print-certs witv_vX.Y.Z.apk | grep "SHA-256"
   - `app/build.gradle` 里的构建时间取 git 提交时间，不是编译时的系统时间
   - 关闭 `dependenciesInfo`（AGP 默认塞进 APK 的 Google 加密依赖清单）
   - CI 用 `apksigner --alignment-preserved` 签名，签名前不重新对齐
+  - 用 JDK 21 构建（CI 两个工作流都是 temurin 21，本地构建也用 21）
 - 发布签名方式改了以后，可以在 Actions 里手动运行 Release APK，
   输入已有的 tag 重新编译、签名并替换 Release 里的 APK。
