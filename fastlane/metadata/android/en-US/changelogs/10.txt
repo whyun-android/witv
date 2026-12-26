@@ -1,0 +1,5 @@
+- "Switch app" panel redesigned as a five-column grid over the video
+- Fixed EPG data from different playlists overwriting each other; the guide is re-fetched once after updating
+- Fixed compact XMLTV files and M3U entries with extension directives losing programmes or channels
+- Number-key tuning ignores key repeats; dedicated CH+ / CH- keys are supported
+- Fixed stale state when switching playlists or when the channel list is empty
