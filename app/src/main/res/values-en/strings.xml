@@ -79,6 +79,8 @@
     <string name="app_switcher_other_homes">Other launchers</string>
     <string name="app_switcher_all_apps">All apps</string>
     <string name="app_switcher_launch_failed">Unable to open this app</string>
+    <string name="app_switcher_empty">No other launchable apps</string>
+    <string name="app_switcher_hint">Arrows: select   OK: open   Back: close</string>
     <string name="auto_play_last">Play last channel on startup</string>
     <string name="refresh_m3u_on_startup">Refresh M3U playlist on startup</string>
     <string name="refresh_m3u_on_startup_hint">Refresh the active M3U playlist when the player opens and start with the latest channel list; falls back to the local cache if the refresh fails</string>
