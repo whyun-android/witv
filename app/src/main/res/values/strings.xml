@@ -46,7 +46,7 @@
     <string name="settings_help_sub_guide">帮助说明</string>
     <string name="settings_help_sub_about">关于 APP</string>
     <string name="about_app_title">关于 WiTV</string>
-    <string name="about_app_body_format">版本：%1$s\n构建时间：%2$s\n\n应用 ID：%3$s</string>
+    <string name="about_app_body_format">版本：%1$s\n构建时间：%2$s\n应用 ID：%3$s\n\n开发者：yunnysunny\n开源协议：MIT\n\n官网：\nhttps://witv.pages.dev/\nGitHub：\nhttps://github.com/whyun-android/witv</string>
     <string name="media_info_no_playback">当前无正在播放的频道</string>
     <string name="settings_help_body">• 使用浏览器访问管理地址添加/管理 M3U 地址\n• 上/下键：切换频道（可在设置中反转）\n• 点击屏幕左侧：显示频道菜单；点击屏幕右侧：显示设置菜单；确认键：显示频道列表\n• 信息键 / 空格：显示/隐藏 EPG 与信号信息面板\n• 菜单键 / F6：打开设置；首页左侧选中「设置」分类即打开设置层\n• 「帮助与说明」内可查看媒体信息（仅播放页）、本说明与关于 APP\n• 收藏键 / F 键：收藏/取消收藏当前频道；频道列表中长按确认键可收藏/取消当前焦点行\n• 启动时自动播放上次观看的频道\n• 可在设置中开启「播放页显示视频加载速度」\n• 「切换源」用于在同一频道多条播放地址间手动切换</string>
     <string name="save_epg_settings">保存 EPG 设置</string>
