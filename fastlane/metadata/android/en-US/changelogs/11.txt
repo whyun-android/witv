@@ -1,0 +1,1 @@
+- Expanded the About WiTV dialog with developer information, MIT license, website and GitHub repository in Chinese and English.
