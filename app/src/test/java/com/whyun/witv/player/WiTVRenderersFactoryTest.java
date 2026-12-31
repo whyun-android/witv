@@ -1,7 +1,6 @@
 package com.whyun.witv.player;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
@@ -55,13 +54,18 @@ public class WiTVRenderersFactoryTest {
         return names;
     }
 
-    private static boolean wrapsHardwareVideo(PlaybackDecoderMode mode) {
+    private static void assertHardwareVideoLevelTolerance(PlaybackDecoderMode mode, boolean expected) {
+        boolean foundHardwareVideo = false;
         for (Renderer renderer : createRenderers(mode)) {
-            if (renderer instanceof LevelTolerantVideoRenderer) {
-                return true;
-            }
+            // NextLib 0.19 起还会在外层包装视频渲染器用于字幕尺寸同步。
+            // 应验证轨道选择真正看到的 capabilities，而不是最外层的类名。
+            boolean hardwareVideo = renderer.getTrackType() == C.TRACK_TYPE_VIDEO
+                    && "MediaCodecVideoRenderer".equals(renderer.getName());
+            foundHardwareVideo |= hardwareVideo;
+            assertEquals(mode + ": " + renderer.getName(), expected && hardwareVideo,
+                    LevelTolerantVideoRenderer.hasLevelTolerance(renderer));
         }
-        return false;
+        assertTrue("缺失硬解视频渲染器: " + mode, foundHardwareVideo);
     }
 
     private static int indexOf(List<String> names, String simpleName) {
@@ -123,10 +127,10 @@ public class WiTVRenderersFactoryTest {
 
     /** 只有视频「硬解优先、软解补位」时才需要放宽 Level，其余模式保持原样。 */
     @Test
-    public void onlyHardwareFirstVideoModesWrapMediaCodecVideoRenderer() {
-        assertTrue(wrapsHardwareVideo(PlaybackDecoderMode.AUTO));
-        assertTrue(wrapsHardwareVideo(PlaybackDecoderMode.SOFTWARE_AUDIO));
-        assertFalse(wrapsHardwareVideo(PlaybackDecoderMode.PREFER_SOFTWARE));
-        assertFalse(wrapsHardwareVideo(PlaybackDecoderMode.HARDWARE_ONLY));
+    public void onlyHardwareFirstVideoModesExposeLevelTolerantCapabilities() {
+        assertHardwareVideoLevelTolerance(PlaybackDecoderMode.AUTO, true);
+        assertHardwareVideoLevelTolerance(PlaybackDecoderMode.SOFTWARE_AUDIO, true);
+        assertHardwareVideoLevelTolerance(PlaybackDecoderMode.PREFER_SOFTWARE, false);
+        assertHardwareVideoLevelTolerance(PlaybackDecoderMode.HARDWARE_ONLY, false);
     }
 }
