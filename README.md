@@ -6,7 +6,7 @@
 
 > WiTV 不内置直播频道或播放源，需自行添加有权使用的 M3U/M3U8 地址。
 
-![WiTV 直播与 EPG 节目预告](docs/images/epg.png)
+![WiTV 新版三栏频道列表与 EPG 节目预告](docs/images/channel-list.jpg)
 
 ## 下载安装
 
