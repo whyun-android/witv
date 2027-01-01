@@ -11,7 +11,10 @@
 ## 下载安装
 
 - **系统要求**：Android 6.0（API 23）及以上；正式 APK 支持 ARM 32 位（`armeabi-v7a`）和 ARM 64 位（`arm64-v8a`）设备。
-- **GitHub Releases**：[获取最新签名 APK](https://github.com/whyun-android/witv/releases/latest)，在 Release 的 Assets 中下载 `witv_v*.apk` 并安装到电视或盒子上。当前 v1.7.1 的 APK 约 14 MB。
+- **GitHub Releases**：[获取最新签名 APK](https://github.com/whyun-android/witv/releases/latest)，在 Release 的 Assets 中下载 APK 并安装到电视或盒子上。v1.7.1 及更早版本只有通用版，之后的版本提供三个文件：
+  - `witv_vX.Y.Z.apk`：通用版，约 28 MB，不确定选哪个就用它
+  - `witv_vX.Y.Z_armeabi-v7a.apk`：32 位版，约 15 MB；不少盒子 CPU 是 64 位但系统是 32 位，也要用这个
+  - `witv_vX.Y.Z_arm64-v8a.apk`：64 位版，约 16 MB，只能装在 64 位系统上
 - **OpenAPK TV**：[收录申请](https://github.com/harrisonxhere/openapk-tv/issues/7) 已标记完成，应用目录上线尚待确认；目前请使用上方 GitHub 下载入口。
 
 ## 功能
@@ -96,16 +99,19 @@
 
 # Release
 ./gradlew assembleRelease --no-daemon
+
+# Release，按 32 位 / 64 位分别出包
+./gradlew assembleRelease -PsplitAbi --no-daemon
 ```
 
-APK 输出路径：`app/build/outputs/apk/debug/app-debug.apk`（Debug）、`app/build/outputs/apk/release/app-release-unsigned.apk`（未签名 Release）。
+APK 输出路径：`app/build/outputs/apk/debug/app-debug.apk`（Debug）、`app/build/outputs/apk/release/app-release-unsigned.apk`（未签名 Release）；加 `-PsplitAbi` 时为同目录下的 `app-<架构>-release-unsigned.apk`。
 
 ### CI 构建
 
 项目配置了两个 GitHub Actions：
 
 - **Build** — 推送到 main/master 或提交 PR 时运行单元测试并构建 Debug APK
-- **Release** — 推送 `v*` 格式的 tag 时自动构建、签名并发布 Release APK，也支持手动指定已有 tag 重新发布
+- **Release** — 推送 `v*` 格式的 tag 时自动构建、签名并发布通用版、32 位、64 位三个 Release APK，也支持手动指定已有 tag 重新发布
 
 发布需要在仓库 Settings → Secrets 中配置：
 

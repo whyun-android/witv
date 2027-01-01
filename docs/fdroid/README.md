@@ -21,6 +21,8 @@ apksigner verify --print-certs witv_vX.Y.Z.apk | grep "SHA-256"
 - `Binaries` + `AllowedAPKSigningKeys`：F-Droid 用自己的服务器编出未签名 APK，
   和 GitHub Release 里的 APK 逐字节比对，一致就直接发布我们签名的版本。
   用户从 F-Droid 和 GitHub 装的版本可以互相覆盖升级。
+- GitHub Release 里还有 `_armeabi-v7a`、`_arm64-v8a` 两个分架构包，F-Droid 不使用它们。
+  参与比对的只有通用包 `witv_vX.Y.Z.apk`，它必须用不带 `-PsplitAbi` 的 `assembleRelease` 编译，文件名也不能改。
 - 能比对一致依赖三件事，改动时要保持：
   - `app/build.gradle` 里的构建时间取 git 提交时间，不是编译时的系统时间
   - 关闭 `dependenciesInfo`（AGP 默认塞进 APK 的 Google 加密依赖清单）
