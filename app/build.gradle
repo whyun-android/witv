@@ -20,6 +20,10 @@ def buildTimeMillis = {
     return epoch ? Long.parseLong(epoch) * 1000L : 0L
 }()
 
+// 发布时额外出分架构的 APK：./gradlew assembleRelease -PsplitAbi
+// 默认不拆，assembleRelease 仍只出一个通用包（F-Droid 比对的就是它）。
+def splitAbi = project.hasProperty('splitAbi')
+
 android {
     namespace 'com.whyun.witv'
     compileSdk 36
@@ -47,9 +51,21 @@ android {
             // NextLib 的 FFmpeg 软解带原生库，四个 ABI 全带会让 APK 多出一倍体积。
             // 发布包只保留 ARM（Android TV 盒子全是 ARM）；debug 保留全部 ABI，
             // 以便在 x86_64 模拟器上调试。
-            ndk {
-                abiFilters 'armeabi-v7a', 'arm64-v8a'
+            // 拆包时架构由下面的 splits 决定，AGP 不允许两处同时指定。
+            if (!splitAbi) {
+                ndk {
+                    abiFilters 'armeabi-v7a', 'arm64-v8a'
+                }
             }
+        }
+    }
+
+    splits {
+        abi {
+            enable splitAbi
+            reset()
+            include 'armeabi-v7a', 'arm64-v8a'
+            universalApk false
         }
     }
 

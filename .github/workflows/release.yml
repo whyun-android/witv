@@ -53,12 +53,43 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Build Release APK
-        run: ./gradlew assembleRelease --no-daemon
+      # 通用包必须用不带参数的 assembleRelease 编：F-Droid 用同样的命令编译后逐字节比对
+      - name: Build universal APK
+        run: |
+          ./gradlew assembleRelease --no-daemon
+          mkdir -p unsigned
+          cp app/build/outputs/apk/release/app-release-unsigned.apk unsigned/universal.apk
+
+      # 分架构包要在通用包拷走之后再编，第二次构建会清掉输出目录里的旧 APK
+      - name: Build per-ABI APKs
+        run: |
+          # 手动重发旧 tag 时，旧代码还不支持拆包，只发通用包
+          if ! grep -q splitAbi app/build.gradle; then
+            echo "::warning::${TAG} 不支持 -PsplitAbi，只发布通用 APK"
+            exit 0
+          fi
+          ./gradlew assembleRelease -PsplitAbi --no-daemon
+          for abi in armeabi-v7a arm64-v8a; do
+            cp "app/build/outputs/apk/release/app-${abi}-release-unsigned.apk" "unsigned/${abi}.apk"
+          done
+
+      - name: Check APK ABIs
+        run: |
+          for apk in unsigned/*.apk; do
+            name="$(basename "$apk" .apk)"
+            expected="$name"
+            if [ "$name" = universal ]; then expected="arm64-v8a armeabi-v7a"; fi
+            actual="$(unzip -Z1 "$apk" | grep '^lib/' | cut -d/ -f2 | sort -u | paste -sd' ' -)"
+            echo "$name: $actual"
+            if [ "$actual" != "$expected" ]; then
+              echo "::error::$name 包含的架构是 [$actual]，应为 [$expected]"
+              exit 1
+            fi
+          done
 
       # 直接用 apksigner 并保留原有对齐：签名前不能重新 zipalign，
       # 否则 F-Droid 无法把我们的签名套到它自己编出的未签名包上，可复现构建验证不过
-      - name: Sign app APK
+      - name: Sign APKs
         env:
           SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
           ALIAS: ${{ secrets.ALIAS }}
@@ -66,17 +97,23 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           echo "$SIGNING_KEY" | base64 -d > "$RUNNER_TEMP/release.jks"
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign \
-            --ks "$RUNNER_TEMP/release.jks" \
-            --ks-key-alias "$ALIAS" \
-            --ks-pass env:KEY_STORE_PASSWORD \
-            --key-pass env:KEY_PASSWORD \
-            --alignment-preserved \
-            --v4-signing-enabled false \
-            --out "witv_${TAG}.apk" \
-            app/build/outputs/apk/release/app-release-unsigned.apk
+          for apk in unsigned/*.apk; do
+            name="$(basename "$apk" .apk)"
+            # 通用包沿用原文件名，F-Droid 的 Binaries 和已有下载链接都依赖它
+            out="witv_${TAG}_${name}.apk"
+            if [ "$name" = universal ]; then out="witv_${TAG}.apk"; fi
+            "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign \
+              --ks "$RUNNER_TEMP/release.jks" \
+              --ks-key-alias "$ALIAS" \
+              --ks-pass env:KEY_STORE_PASSWORD \
+              --key-pass env:KEY_PASSWORD \
+              --alignment-preserved \
+              --v4-signing-enabled false \
+              --out "$out" \
+              "$apk"
+            "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$out"
+          done
           rm -f "$RUNNER_TEMP/release.jks"
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "witv_${TAG}.apk"
 
       - name: Release
         uses: ncipollo/release-action@v1

@@ -6,6 +6,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- GitHub Release 新增 32 位（`armeabi-v7a`）和 64 位（`arm64-v8a`）单架构安装包，体积约为通用版的一半；通用版文件名不变，三者可互相覆盖安装。
+
 ### Changed
 
 - 播放内核升级至 Media3 ExoPlayer 1.11.1，并同步升级 FFmpeg 扩展 NextLib media3ext 1.11.1-0.19.0；继续保持 Android 6.0（API 23）及 ARM 32/64 位支持。

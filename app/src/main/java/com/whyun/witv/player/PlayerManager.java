@@ -878,7 +878,8 @@ public class PlayerManager {
         boolean multicastOrigin = MulticastUrlUtil.isMulticastStreamUrl(rawUrl);
         String url = MulticastUrlUtil.resolvePlaybackUrl(rawUrl, preferenceManager().getUdpxyProxyBase());
         currentResolvedUrl = url;
-        if (multicastOrigin && !url.equals(rawUrl)) {
+        // 规范化本身也会改变地址（如去掉 @），只有 scheme 不再是 udp/rtp 才说明真的走了代理
+        if (multicastOrigin && !MulticastUrlUtil.isMulticastStreamUrl(url)) {
             Log.i(TAG, String.format(Locale.US, "Trying source %d/%d: %s (via udpxy: %s)",
                     currentSourceIndex + 1, currentSources.size(), rawUrl, url));
         } else {
