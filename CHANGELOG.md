@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [1.7.2] - 2027-01-01
+
 ### Added
 
 - GitHub Release 新增 32 位（`armeabi-v7a`）和 64 位（`arm64-v8a`）单架构安装包，体积约为通用版的一半；通用版文件名不变，三者可互相覆盖安装。
@@ -13,6 +15,11 @@
 ### Changed
 
 - 播放内核升级至 Media3 ExoPlayer 1.11.1，并同步升级 FFmpeg 扩展 NextLib media3ext 1.11.1-0.19.0；继续保持 Android 6.0（API 23）及 ARM 32/64 位支持。
+  新版 NextLib 自带的原生库更多，通用版 APK 从约 14 MB 增至约 28 MB。
+
+### Fixed
+
+- 直接接收 `udp://@组播地址` 这类写法的频道时，日志不再误显示 `via udpxy`（不影响播放）。
 
 ## [1.7.1] - 2026-12-27
 
@@ -390,6 +397,8 @@ CCTV-4K 在默认的「硬解优先」下不再落到软解卡顿。单元测试
 
 - `SettingsCollapsibleFragment`：切换播放线路后子菜单刷新，方向键右键无法回到主菜单
 
+[1.7.2]: https://github.com/whyun-android/witv/compare/v1.7.1...v1.7.2
+[1.7.1]: https://github.com/whyun-android/witv/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/whyun-android/witv/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/whyun-android/witv/compare/v1.5.1...v1.6.0
 [1.1.0]: https://github.com/whyun-android/witv/compare/v1.0.2...v1.1.0

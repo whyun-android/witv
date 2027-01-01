@@ -37,8 +37,8 @@ android {
         // Media3 1.11.x 仍支持 minSdk 23；1.12+ 要求 minSdk 24
         minSdk 23
         targetSdk 34
-        versionCode 11
-        versionName "1.7.1"
+        versionCode 12
+        versionName "1.7.2"
         buildConfigField "long", "BUILD_TIME_MILLIS", "${buildTimeMillis}L"
     }
 
