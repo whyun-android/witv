@@ -67,8 +67,8 @@
 
 | 组件 | 技术 |
 |------|------|
-| 播放器 | Media3 ExoPlayer 1.10.0 |
-| 软件解码 | NextLib media3ext 1.10.0-0.12.1（FFmpeg） |
+| 播放器 | Media3 ExoPlayer 1.11.1 |
+| 软件解码 | NextLib media3ext 1.11.1-0.19.0（FFmpeg） |
 | TV 界面 | 原生 View + RecyclerView（声明 LEANBACK_LAUNCHER，未使用 androidx.leanback 库） |
 | 数据库 | Room 2.6.1 |
 | HTTP 服务器 | NanoHTTPD 2.3.1 |
@@ -76,7 +76,7 @@
 | JSON | Gson 2.10.1 |
 | 图片加载 | Glide 4.16.0 |
 | 语言 | Java |
-| 最低支持 | Android 6.0 (API 23)，Media3 1.9+ 与 AndroidX 对齐的要求 |
+| 最低支持 | Android 6.0 (API 23)，当前 Media3 1.11.x 与 NextLib 仍支持 API 23 |
 
 ## 构建
 

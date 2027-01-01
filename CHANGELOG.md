@@ -6,6 +6,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- 播放内核升级至 Media3 ExoPlayer 1.11.1，并同步升级 FFmpeg 扩展 NextLib media3ext 1.11.1-0.19.0；继续保持 Android 6.0（API 23）及 ARM 32/64 位支持。
+
 ## [1.7.1] - 2026-12-27
 
 ### Changed

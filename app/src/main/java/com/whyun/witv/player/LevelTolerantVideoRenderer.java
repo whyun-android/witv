@@ -53,6 +53,12 @@ final class LevelTolerantVideoRenderer extends ForwardingRenderer {
         return capabilities;
     }
 
+    /** 检查实际向轨道选择暴露的能力，而非最外层 Renderer 的类型。 */
+    @VisibleForTesting
+    static boolean hasLevelTolerance(@NonNull Renderer renderer) {
+        return renderer.getCapabilities() instanceof Capabilities;
+    }
+
     /**
      * 硬解只是因为 Level 不够才被判为超出能力时返回 true。
      */

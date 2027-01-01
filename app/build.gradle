@@ -30,7 +30,7 @@ android {
 
     defaultConfig {
         applicationId "com.whyun.witv"
-        // Media3 1.9+ 与 AndroidX 对齐，要求 minSdk 23
+        // Media3 1.11.x 仍支持 minSdk 23；1.12+ 要求 minSdk 24
         minSdk 23
         targetSdk 34
         versionCode 11
@@ -74,7 +74,7 @@ android {
 }
 
 dependencies {
-    def media3_version = "1.10.0"
+    def media3_version = "1.11.1"
 
     testImplementation "junit:junit:4.13.2"
     testImplementation "org.robolectric:robolectric:4.14.1"
@@ -83,7 +83,7 @@ dependencies {
     // FFmpeg 软解扩展（MPEG-2 视频、MP2/AC3/DTS 音频等盒子硬解常缺的编码）。
     // 版本号格式为 <media3 版本>-<nextlib 版本>，必须与下面的 media3_version 严格一致，
     // 否则运行时会因 Media3 内部 API 变动抛 NoSuchMethodError。
-    implementation "io.github.anilbeesetti:nextlib-media3ext:1.10.0-0.12.1"
+    implementation "io.github.anilbeesetti:nextlib-media3ext:1.11.1-0.19.0"
 
     // Media3 ExoPlayer（stable，升级后请在目标盒子上做播放回归）
     implementation "androidx.media3:media3-exoplayer:$media3_version"
