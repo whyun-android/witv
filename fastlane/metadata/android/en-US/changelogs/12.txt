@@ -1,0 +1,2 @@
+- Upgraded the playback engine to Media3 1.11.1 with the matching FFmpeg decoder extension
+- The app is larger because of the updated decoder libraries; smaller 32-bit and 64-bit APKs are now available on GitHub
